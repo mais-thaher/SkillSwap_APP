@@ -10,6 +10,8 @@ export type SessionItem = {
   meetingUrl: string;
   status: 'scheduled' | 'completed' | 'cancelled';
   skills: { name: string }[];
+  partner?: { id: string; name: string; avatar: string | null };
+  hasReviewed?: boolean;
 };
 
 export async function loadUserSessions(): Promise<{ sessions: SessionItem[]; userId: string | null; message: string }> {
@@ -57,6 +59,29 @@ export async function loadUserSessions(): Promise<{ sessions: SessionItem[]; use
     skillsByMeeting.set(row.meeting_id, list);
   });
 
+  const { data: allParticipants } = await db
+    .from('meeting_participants')
+    .select('meeting_id, user_id, profiles(full_name, avatar_url)')
+    .in('meeting_id', meetingIds);
+
+  const partnersByMeeting = new Map<string, any>();
+  (allParticipants ?? []).forEach((row: any) => {
+    if (row.user_id !== userId) {
+      partnersByMeeting.set(row.meeting_id, {
+        id: row.user_id,
+        name: row.profiles?.full_name || 'Unknown',
+        avatar: row.profiles?.avatar_url || null,
+      });
+    }
+  });
+
+  const { data: userReviews } = await db
+    .from('meeting_reviews')
+    .select('meeting_id')
+    .eq('reviewer_id', userId)
+    .in('meeting_id', meetingIds);
+  const reviewedMeetings = new Set((userReviews ?? []).map((r: any) => r.meeting_id));
+
   const sessions: SessionItem[] = meetings.map((m) => ({
     id: m.id,
     title: m.title,
@@ -66,6 +91,8 @@ export async function loadUserSessions(): Promise<{ sessions: SessionItem[]; use
     meetingUrl: m.meeting_url || '',
     status: m.status,
     skills: skillsByMeeting.get(m.id) ?? [],
+    partner: partnersByMeeting.get(m.id),
+    hasReviewed: reviewedMeetings.has(m.id),
   }));
 
   return { sessions, userId, message: '' };
@@ -82,4 +109,16 @@ export async function cancelSession(meetingId: string, userId: string, reason: s
       cancellation_reason: reason || null,
     })
     .eq('id', meetingId);
+}
+
+export async function submitReview(meetingId: string, reviewerId: string, reviewedUserId: string, rating: number, comment: string) {
+  const db = getSupabaseClient() as any;
+  const { error } = await db.from('meeting_reviews').insert({
+    meeting_id: meetingId,
+    reviewer_id: reviewerId,
+    reviewed_user_id: reviewedUserId,
+    rating,
+    comment: comment.trim() || null,
+  });
+  if (error) throw error;
 }

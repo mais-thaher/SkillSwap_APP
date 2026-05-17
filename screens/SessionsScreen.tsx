@@ -10,13 +10,15 @@ import {
   Text,
   TextInput,
   View,
+  Linking,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Brand } from '@/constants/brand';
-import { cancelSession, loadUserSessions, type SessionItem } from '@/lib/loadSessions';
+import { cancelSession, loadUserSessions, submitReview, type SessionItem } from '@/lib/loadSessions';
+import { Ionicons } from '@expo/vector-icons';
 
 type Tab = 'upcoming' | 'past' | 'cancelled' | 'all';
 
@@ -31,6 +33,12 @@ export function SessionsScreen() {
   const [cancelId, setCancelId] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [userId, setUserId] = useState<string | null>(null);
+
+  // Review Modal State
+  const [reviewMeeting, setReviewMeeting] = useState<{ id: string; partnerId: string } | null>(null);
+  const [reviewRating, setReviewRating] = useState<number>(5);
+  const [reviewComment, setReviewComment] = useState('');
+  const [submittingReview, setSubmittingReview] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -89,15 +97,56 @@ export function SessionsScreen() {
         ListEmptyComponent={<Text style={styles.empty}>No sessions in this view.</Text>}
         renderItem={({ item }) => (
           <Card style={styles.card}>
-            <Text style={styles.cardTitle}>{item.title}</Text>
-            <Text style={styles.cardMeta}>{new Date(item.startAt).toLocaleString()}</Text>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.cardTitle}>{item.title}</Text>
+                {item.partner && (
+                  <Text style={styles.partnerName}>
+                    with {item.partner.name}
+                  </Text>
+                )}
+                <Text style={styles.cardMeta}>{new Date(item.startAt).toLocaleString()}</Text>
+              </View>
+            </View>
             <Text style={styles.status}>{item.status}</Text>
             {item.skills.length > 0 && (
               <Text style={styles.skills}>{item.skills.map((s) => s.name).join(', ')}</Text>
             )}
-            {item.status === 'scheduled' && userId && (
-              <Button title="Cancel session" variant="outline" size="sm" onPress={() => setCancelId(item.id)} style={{ marginTop: 8, alignSelf: 'flex-start' }} />
-            )}
+            <View style={styles.actions}>
+              {item.status === 'scheduled' && item.meetingUrl && (
+                <Button 
+                  title="Join" 
+                  size="sm" 
+                  style={{ backgroundColor: Brand.emerald600 }} 
+                  onPress={() => Linking.openURL(item.meetingUrl)} 
+                />
+              )}
+              {item.status === 'scheduled' && userId && new Date(item.startAt).getTime() > Date.now() && (
+                <>
+                  <Button title="Cancel" variant="outline" size="sm" onPress={() => { setCancelId(item.id); setCancelReason(''); }} />
+                  <Button 
+                    title="Reject" 
+                    variant="outline" 
+                    size="sm" 
+                    onPress={() => { setCancelId(item.id); setCancelReason('Rejected by user'); }} 
+                  />
+                </>
+              )}
+              {(item.status === 'completed' || (item.status === 'scheduled' && new Date(item.startAt).getTime() <= Date.now())) && userId && item.partner && !item.hasReviewed && (
+                <Button 
+                  title="Leave Review" 
+                  size="sm" 
+                  style={{ backgroundColor: Brand.indigo600 }}
+                  onPress={() => setReviewMeeting({ id: item.id, partnerId: item.partner!.id })} 
+                />
+              )}
+              {item.hasReviewed && (
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}>
+                  <Ionicons name="checkmark-circle" size={16} color={Brand.emerald600} />
+                  <Text style={{ color: Brand.emerald600, fontSize: 13, marginLeft: 4, fontWeight: '700' }}>Reviewed</Text>
+                </View>
+              )}
+            </View>
           </Card>
         )}
       />
@@ -124,6 +173,60 @@ export function SessionsScreen() {
           </Card>
         </View>
       </Modal>
+
+      <Modal visible={Boolean(reviewMeeting)} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <Card style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Leave a Review</Text>
+            <Text style={{ color: Brand.slate500, marginBottom: 12 }}>Rate your session experience (1-5)</Text>
+            
+            <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 8, marginBottom: 16 }}>
+              {[1, 2, 3, 4, 5].map((star) => (
+                <Pressable key={star} onPress={() => setReviewRating(star)}>
+                  <Ionicons 
+                    name={star <= reviewRating ? 'star' : 'star-outline'} 
+                    size={32} 
+                    color={star <= reviewRating ? Brand.amber500 : Brand.slate300} 
+                  />
+                </Pressable>
+              ))}
+            </View>
+
+            <TextInput 
+              value={reviewComment} 
+              onChangeText={setReviewComment} 
+              placeholder="What did you learn? (Optional)" 
+              multiline
+              style={[styles.search, { minHeight: 80, textAlignVertical: 'top' }]} 
+            />
+            
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+              <Button title="Cancel" variant="outline" onPress={() => setReviewMeeting(null)} style={{ flex: 1 }} />
+              <Button
+                title="Submit"
+                loading={submittingReview}
+                style={{ flex: 1, backgroundColor: Brand.indigo600 }}
+                onPress={async () => {
+                  if (reviewMeeting && userId) {
+                    try {
+                      setSubmittingReview(true);
+                      await submitReview(reviewMeeting.id, userId, reviewMeeting.partnerId, reviewRating, reviewComment);
+                      setReviewMeeting(null);
+                      setReviewRating(5);
+                      setReviewComment('');
+                      load();
+                    } catch (e: any) {
+                      Alert.alert('Error', e.message || 'Failed to submit review');
+                    } finally {
+                      setSubmittingReview(false);
+                    }
+                  }
+                }}
+              />
+            </View>
+          </Card>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -141,9 +244,11 @@ const styles = StyleSheet.create({
   tabTextOn: { color: '#fff' },
   card: { marginBottom: 12 },
   cardTitle: { fontWeight: '900', fontSize: 17 },
-  cardMeta: { color: Brand.slate500, marginTop: 4 },
+  partnerName: { color: Brand.indigo600, fontSize: 14, fontWeight: '700', marginTop: 2 },
+  cardMeta: { color: Brand.slate500, marginTop: 4, fontSize: 13 },
   status: { marginTop: 6, fontWeight: '800', color: Brand.indigo600, textTransform: 'capitalize' },
   skills: { marginTop: 4, color: Brand.slate600, fontSize: 13 },
+  actions: { flexDirection: 'row', marginTop: 12, gap: 8, alignItems: 'center' },
   empty: { textAlign: 'center', color: Brand.slate400, marginTop: 40 },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', padding: 24 },
   modalCard: {},

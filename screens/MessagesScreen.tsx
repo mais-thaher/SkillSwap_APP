@@ -11,6 +11,7 @@ import {
   Text,
   TextInput,
   View,
+  Linking,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -21,6 +22,8 @@ import { Card } from '@/components/ui/Card';
 import { Brand } from '@/constants/brand';
 import { cancelMeeting, createMeeting, loadConversationMeetings } from '@/lib/meetings';
 import { messagesAPI, type ConversationRecord, type MessageRecord, type RequestRecord } from '@/services/api/messages';
+import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
+import { getSupabaseClient } from '@/services/supabase/client';
 
 const formatDateTime = (dateString: string) =>
   new Date(dateString).toLocaleString('en-US', {
@@ -48,9 +51,22 @@ export function MessagesScreen() {
   const [meetings, setMeetings] = useState<any[]>([]);
   const [meetingModal, setMeetingModal] = useState(false);
   const [meetingTitle, setMeetingTitle] = useState('SkillSwap session');
-  const [meetingStart, setMeetingStart] = useState('');
-  const [meetingEnd, setMeetingEnd] = useState('');
+  const [meetingStart, setMeetingStart] = useState(new Date());
+  const [meetingEnd, setMeetingEnd] = useState(new Date(Date.now() + 3600000));
+  const [showPicker, setShowPicker] = useState<'start' | 'end' | null>(null);
+  const [pickerMode, setPickerMode] = useState<'date' | 'time'>('date');
   const [creatingMeeting, setCreatingMeeting] = useState(false);
+
+  const handleDateChange = (event: DateTimePickerEvent, selectedDate?: Date) => {
+    if (Platform.OS === 'android') {
+      setShowPicker(null);
+    }
+    if (selectedDate && showPicker === 'start') {
+      setMeetingStart(selectedDate);
+    } else if (selectedDate && showPicker === 'end') {
+      setMeetingEnd(selectedDate);
+    }
+  };
 
   const activeConversation = conversations.find((c) => c.id === activeConversationId);
 
@@ -88,6 +104,18 @@ export function MessagesScreen() {
 
   useEffect(() => {
     loadAll();
+    const db = getSupabaseClient();
+    const sub = db.channel('public:messages_all')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => {
+        loadAll();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'conversations' }, () => {
+        loadAll();
+      })
+      .subscribe();
+    return () => {
+      db.removeChannel(sub);
+    };
   }, [loadAll]);
 
   useEffect(() => {
@@ -271,6 +299,14 @@ export function MessagesScreen() {
                     <View key={m.id} style={styles.meetingRow}>
                       <Text style={styles.meetingTitle}>{m.title}</Text>
                       <Text style={styles.meetingTime}>{formatDateTime(m.start_at)}</Text>
+                      {m.status === 'scheduled' && m.meeting_url && (
+                        <Button
+                          title="Join"
+                          size="sm"
+                          style={{ backgroundColor: Brand.emerald600, marginTop: 4, marginBottom: 4 }}
+                          onPress={() => Linking.openURL(m.meeting_url)}
+                        />
+                      )}
                       {m.status === 'scheduled' && (
                         <Button
                           title="Cancel"
@@ -330,9 +366,56 @@ export function MessagesScreen() {
           <Card style={styles.modalCard}>
             <Text style={styles.chatTitle}>Schedule meeting</Text>
             <TextInput value={meetingTitle} onChangeText={setMeetingTitle} placeholder="Title" style={styles.composerInput} />
-            <TextInput value={meetingStart} onChangeText={setMeetingStart} placeholder="Start (ISO e.g. 2026-05-20T14:00)" style={styles.composerInput} />
-            <TextInput value={meetingEnd} onChangeText={setMeetingEnd} placeholder="End (ISO)" style={styles.composerInput} />
-            <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+            
+            <View style={{ marginTop: 12, gap: 12 }}>
+              <View>
+                <Text style={styles.chatSub}>Start Time</Text>
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+                  <Button 
+                    title={meetingStart.toLocaleDateString()} 
+                    variant="outline" 
+                    onPress={() => { setPickerMode('date'); setShowPicker('start'); }} 
+                    style={{ flex: 1 }} 
+                  />
+                  <Button 
+                    title={meetingStart.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} 
+                    variant="outline" 
+                    onPress={() => { setPickerMode('time'); setShowPicker('start'); }} 
+                    style={{ flex: 1 }} 
+                  />
+                </View>
+              </View>
+
+              <View>
+                <Text style={styles.chatSub}>End Time</Text>
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+                  <Button 
+                    title={meetingEnd.toLocaleDateString()} 
+                    variant="outline" 
+                    onPress={() => { setPickerMode('date'); setShowPicker('end'); }} 
+                    style={{ flex: 1 }} 
+                  />
+                  <Button 
+                    title={meetingEnd.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} 
+                    variant="outline" 
+                    onPress={() => { setPickerMode('time'); setShowPicker('end'); }} 
+                    style={{ flex: 1 }} 
+                  />
+                </View>
+              </View>
+            </View>
+
+            {showPicker && (
+              <DateTimePicker
+                value={showPicker === 'start' ? meetingStart : meetingEnd}
+                mode={pickerMode}
+                is24Hour={true}
+                display="default"
+                onChange={handleDateChange}
+              />
+            )}
+            
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 24 }}>
               <Button title="Cancel" variant="outline" onPress={() => setMeetingModal(false)} style={{ flex: 1 }} />
               <Button
                 title="Create"
@@ -345,13 +428,13 @@ export function MessagesScreen() {
                     await createMeeting({
                       conversationId: activeConversationId,
                       title: meetingTitle,
-                      startAt: meetingStart,
-                      endAt: meetingEnd,
+                      startAt: meetingStart.toISOString(),
+                      endAt: meetingEnd.toISOString(),
                     });
                     setMeetingModal(false);
                     await refreshMeetings();
-                  } catch {
-                    Alert.alert('Error', 'Could not schedule meeting. Use ISO date format.');
+                  } catch (e: any) {
+                    Alert.alert('Error', e.message || 'Could not schedule meeting.');
                   } finally {
                     setCreatingMeeting(false);
                   }
