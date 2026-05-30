@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -17,6 +17,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
+import { searchStackOverflowTags, type StackOverflowTag } from '@/services/api/stackExchange';
 
 import { CommunityPostCard } from '@/components/community/CommunityPostCard';
 import { Button } from '@/components/ui/Button';
@@ -82,6 +83,11 @@ export function DashboardScreen() {
   const [requestMessage, setRequestMessage] = useState('Hi, I would like to start a conversation about exchanging skills.');
   const [requestLoading, setRequestLoading] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
+
+  // StackOverflow tag search state
+  const [soTagResults, setSoTagResults] = useState<StackOverflowTag[]>([]);
+  const [searchingTags, setSearchingTags] = useState(false);
+  const tagDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadFeedData = useCallback(async () => {
     try {
@@ -200,7 +206,32 @@ export function DashboardScreen() {
     if (!next || selectedSkillTags.includes(next) || selectedSkillTags.length >= 5) return;
     setSelectedSkillTags((p) => [...p, next]);
     setManualSkillInput('');
+    setSoTagResults([]);
   };
+
+  // Debounced StackOverflow tag search for composer
+  useEffect(() => {
+    if (tagDebounceRef.current) clearTimeout(tagDebounceRef.current);
+    const q = manualSkillInput.trim();
+    if (!q || q.length < 2) {
+      setSoTagResults([]);
+      return;
+    }
+    tagDebounceRef.current = setTimeout(async () => {
+      setSearchingTags(true);
+      try {
+        const results = await searchStackOverflowTags(q);
+        setSoTagResults(results);
+      } catch {
+        setSoTagResults([]);
+      } finally {
+        setSearchingTags(false);
+      }
+    }, 300);
+    return () => {
+      if (tagDebounceRef.current) clearTimeout(tagDebounceRef.current);
+    };
+  }, [manualSkillInput]);
 
   return (
     <View style={styles.root}>
@@ -262,9 +293,35 @@ export function DashboardScreen() {
                 style={styles.textarea}
               />
               <View style={styles.skillRow}>
-                <TextInput value={manualSkillInput} onChangeText={setManualSkillInput} placeholder="Add skill tag" style={styles.skillInput} />
+                <View style={{ flex: 1, position: 'relative' }}>
+                  <TextInput value={manualSkillInput} onChangeText={setManualSkillInput} placeholder="Search skill tags (e.g. React, Python)..." style={styles.skillInput} />
+                  {searchingTags && <ActivityIndicator size="small" color={Brand.indigo600} style={{ position: 'absolute', right: 10, top: 12 }} />}
+                </View>
                 <Button title="Add" variant="outline" size="sm" onPress={addManualSkill} />
               </View>
+              {soTagResults.length > 0 && (
+                <View style={styles.soDropdown}>
+                  <View style={styles.soDropdownHeader}>
+                    <Ionicons name="logo-stackoverflow" size={14} color={Brand.amber600} />
+                    <Text style={styles.soDropdownTitle}>StackOverflow Tags</Text>
+                  </View>
+                  {soTagResults.slice(0, 6).map((tag) => (
+                    <Pressable
+                      key={tag.name}
+                      onPress={() => {
+                        if (!selectedSkillTags.includes(tag.name) && selectedSkillTags.length < 5) {
+                          setSelectedSkillTags((p) => [...p, tag.name]);
+                        }
+                        setManualSkillInput('');
+                        setSoTagResults([]);
+                      }}
+                      style={styles.soItem}>
+                      <Text style={styles.soItemName}>{tag.name}</Text>
+                      <Text style={styles.soItemCount}>{tag.count.toLocaleString()}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              )}
               <View style={styles.tagsRow}>
                 {selectedSkillTags.map((tag) => (
                   <Pressable key={tag} onPress={() => setSelectedSkillTags((p) => p.filter((x) => x !== tag))} style={styles.tag}>
@@ -430,6 +487,12 @@ const styles = StyleSheet.create({
   tagsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
   tag: { backgroundColor: Brand.slate50, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999 },
   tagText: { fontWeight: '700', fontSize: 12 },
+  soDropdown: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: Brand.slate200, marginBottom: 10, overflow: 'hidden' },
+  soDropdownHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: Brand.amber50, borderBottomWidth: 1, borderBottomColor: Brand.slate100 },
+  soDropdownTitle: { fontSize: 11, fontWeight: '800', color: Brand.amber600, textTransform: 'uppercase' },
+  soItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: Brand.slate100 },
+  soItemName: { fontWeight: '800', color: Brand.slate900, fontSize: 14 },
+  soItemCount: { fontSize: 11, color: Brand.slate500 },
   filtersScroll: { marginBottom: 12 },
   filterChip: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.7)', marginRight: 8 },
   filterChipActive: { backgroundColor: Brand.slate900 },

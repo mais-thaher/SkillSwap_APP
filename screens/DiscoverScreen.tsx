@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -13,7 +14,6 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui/Button';
@@ -28,10 +28,11 @@ import {
   getSkillNames,
   type MatchType,
 } from '@/lib/discoverUtils';
-import { messagesAPI } from '@/services/api/messages';
+import { isMessagingSchemaMissing, messagesAPI } from '@/services/api/messages';
 import { supabase } from '@/services/supabase/client';
 
 type ActiveTab = 'matches' | 'people' | 'skills';
+type SortKey = 'recommended' | 'rating' | 'sessions' | 'points';
 
 type DiscoverUser = {
   id: string;
@@ -61,6 +62,37 @@ type SkillCardData = {
   score: number;
 };
 
+type DiscoverPost = {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorAvatar: string;
+  content: string;
+  postType: 'offer' | 'learn' | 'general' | 'collab';
+  skillTags: string[];
+  createdAt: string;
+  matchScore: number;
+  matchType: MatchType;
+};
+
+type MatchingPreferences = {
+  prioritize_mutual_exchange: boolean;
+  show_people_who_can_teach_me: boolean;
+  show_people_who_need_my_skills: boolean;
+  prefer_same_language: boolean;
+  prefer_similar_availability: boolean;
+  hide_low_activity_users: boolean;
+};
+
+const defaultMatchingPreferences: MatchingPreferences = {
+  prioritize_mutual_exchange: true,
+  show_people_who_can_teach_me: true,
+  show_people_who_need_my_skills: true,
+  prefer_same_language: true,
+  prefer_similar_availability: true,
+  hide_low_activity_users: false,
+};
+
 const TABS: { id: ActiveTab; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
   { id: 'matches', label: 'Matches', icon: 'sparkles' },
   { id: 'people', label: 'People', icon: 'people' },
@@ -76,16 +108,22 @@ export function DiscoverScreen() {
   const [selectedLanguage, setSelectedLanguage] = useState('all');
   const [selectedAvailability, setSelectedAvailability] = useState('all');
   const [selectedMatchType, setSelectedMatchType] = useState('all');
-  const [sortBy, setSortBy] = useState('recommended');
+  const [sortBy, setSortBy] = useState<SortKey>('recommended');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [currentProfileCompleted, setCurrentProfileCompleted] = useState(false);
+  const [sendingRequestId, setSendingRequestId] = useState<string | null>(null);
+  const [sentRequestIds, setSentRequestIds] = useState<Set<string>>(new Set());
   const [users, setUsers] = useState<DiscoverUser[]>([]);
+  const [matchedPosts, setMatchedPosts] = useState<DiscoverPost[]>([]);
   const [skills, setSkills] = useState<SkillCardData[]>([]);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadDiscoverData = useCallback(async () => {
     try {
       setLoadError('');
+      setNotice('');
       const { getAuthUser } = await import('@/lib/auth');
       const authUser = await getAuthUser();
       if (!authUser) {
@@ -107,18 +145,72 @@ export function DiscoverScreen() {
         .eq('visibility', 'public');
       if (skillsError) throw skillsError;
 
-      const { data: reviewsData } = await supabase.from('reviews').select('reviewed_user_id, rating');
-      const { data: exchangesData } = await supabase.from('exchanges').select('giver_id, receiver_id, status');
-      const { data: pointsData } = await supabase.from('points_history').select('user_id, points');
-      const { data: blocksData } = await supabase.from('user_blocks').select('blocked_id').eq('blocker_id', userId);
+      const [
+        reviewsRes,
+        exchangesRes,
+        pointsRes,
+        blocksRes,
+        outgoingRequestsRes,
+        matchingPreferencesRes,
+        postsRes,
+      ] = await Promise.all([
+        supabase.from('reviews').select('reviewed_user_id, rating'),
+        supabase.from('exchanges').select('giver_id, receiver_id, status'),
+        supabase.from('points_history').select('user_id, points'),
+        supabase.from('user_blocks').select('blocked_id').eq('blocker_id', userId),
+        supabase.from('requests').select('receiver_id, status').eq('sender_id', userId).in('status', ['pending', 'accepted']),
+        supabase
+          .from('matching_preferences')
+          .select(
+            'prioritize_mutual_exchange, show_people_who_can_teach_me, show_people_who_need_my_skills, prefer_same_language, prefer_similar_availability, hide_low_activity_users'
+          )
+          .eq('user_id', userId)
+          .maybeSingle(),
+        supabase
+          .from('community_posts')
+          .select(
+            'id, content, author_id, post_type, skill_tags, created_at, author:profiles!community_posts_author_id_fkey(full_name, avatar_url)'
+          )
+          .order('created_at', { ascending: false })
+          .limit(50),
+      ]);
+
+      const reviewsData = reviewsRes.data ?? [];
+      const exchangesData = exchangesRes.data ?? [];
+      const pointsData = pointsRes.data ?? [];
+      const blocksData = blocksRes.data ?? [];
+      const outgoingRequestsData = isMessagingSchemaMissing(outgoingRequestsRes.error)
+        ? []
+        : (outgoingRequestsRes.data ?? []);
+      const matchingPreferencesData = matchingPreferencesRes.data ?? null;
+      const postsData = postsRes.error ? [] : (postsRes.data ?? []);
+
       const blockedIds = new Set((blocksData ?? []).map((b: { blocked_id: string }) => b.blocked_id));
+      const requestedIds = new Set(
+        outgoingRequestsData.map((request: { receiver_id: string | null }) => request.receiver_id).filter(Boolean) as string[]
+      );
 
       const profiles = profilesData ?? [];
-      const userSkills = userSkillsData ?? [];
+      const userSkills: any[] = (userSkillsData ?? []).map((row: any) => ({
+        ...row,
+        skills: Array.isArray(row.skills) ? row.skills[0] : row.skills,
+      }));
       const currentProfile = profiles.find((p: { id: string }) => p.id === userId);
+      setCurrentProfileCompleted(Boolean((currentProfile as { profile_completed?: boolean } | undefined)?.profile_completed));
+      setSentRequestIds(requestedIds);
+
+      const preferences: MatchingPreferences = {
+        ...defaultMatchingPreferences,
+        ...(matchingPreferencesData ?? {}),
+      };
+
       const mySkills = userSkills.filter((s: { user_id: string }) => s.user_id === userId);
-      const myOffered = getSkillNames(mySkills.filter((s: { type: string }) => s.type === 'offer'));
-      const myWanted = getSkillNames(mySkills.filter((s: { type: string }) => s.type === 'learn'));
+      const myOffered = getSkillNames(
+        mySkills.filter((s: { type: string }) => s.type === 'offer') as Array<{ skills?: { name: string } | null }>
+      );
+      const myWanted = getSkillNames(
+        mySkills.filter((s: { type: string }) => s.type === 'learn') as Array<{ skills?: { name: string } | null }>
+      );
 
       const discovered: DiscoverUser[] = profiles
         .filter((p: { id: string }) => p.id !== userId)
@@ -126,8 +218,12 @@ export function DiscoverScreen() {
         .filter((p: { id: string }) => !blockedIds.has(p.id))
         .map((profile: any) => {
           const profileSkills = userSkills.filter((s: { user_id: string }) => s.user_id === profile.id);
-          const offered = getSkillNames(profileSkills.filter((s: { type: string }) => s.type === 'offer'));
-          const wanted = getSkillNames(profileSkills.filter((s: { type: string }) => s.type === 'learn'));
+          const offered = getSkillNames(
+            profileSkills.filter((s: { type: string }) => s.type === 'offer') as Array<{ skills?: { name: string } | null }>
+          );
+          const wanted = getSkillNames(
+            profileSkills.filter((s: { type: string }) => s.type === 'learn') as Array<{ skills?: { name: string } | null }>
+          );
           const userReviews = (reviewsData ?? []).filter((r: { reviewed_user_id: string }) => r.reviewed_user_id === profile.id);
           const rating =
             userReviews.length > 0
@@ -176,7 +272,22 @@ export function DiscoverScreen() {
         .sort((a, b) => b.matchScore - a.matchScore);
 
       setUsers(discovered);
-      setSkills(buildSkillCards(userSkills));
+
+      const discoveredPosts: DiscoverPost[] = postsData
+        .filter((post: { author_id: string }) => post.author_id !== userId)
+        .map((post: any) => buildDiscoverPost(post, myOffered, myWanted, preferences))
+        .filter((post) => post.matchType !== 'Suggested')
+        .sort((a, b) => b.matchScore - a.matchScore);
+
+      setMatchedPosts(discoveredPosts);
+      setSkills(
+        buildSkillCards(
+          userSkills as Array<{
+            type: 'offer' | 'learn';
+            skills?: { name: string; category: string | null } | null;
+          }>
+        )
+      );
     } catch {
       setLoadError('Could not load discover data.');
     } finally {
@@ -213,6 +324,21 @@ export function DiscoverScreen() {
     return result;
   }, [users, searchQuery, selectedLanguage, selectedAvailability, selectedMatchType, sortBy, activeTab]);
 
+  const filteredMatchedUsers = useMemo(() => {
+    return filteredUsers.filter((u) => u.matchType !== 'Suggested');
+  }, [filteredUsers]);
+
+  const filteredMatchedPosts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return matchedPosts.filter((post) => {
+      const matchesSearch =
+        !q ||
+        [post.authorName, post.content, post.matchType, ...post.skillTags].join(' ').toLowerCase().includes(q);
+      const matchesType = selectedMatchType === 'all' || post.matchType === selectedMatchType;
+      return matchesSearch && matchesType;
+    });
+  }, [matchedPosts, searchQuery, selectedMatchType]);
+
   const filteredSkills = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return skills.filter((s) => !q || [s.name, s.category, ...s.tags].join(' ').toLowerCase().includes(q));
@@ -220,6 +346,8 @@ export function DiscoverScreen() {
 
   const handleRequest = async (user: DiscoverUser) => {
     try {
+      setSendingRequestId(user.id);
+      setNotice('');
       const { getAuthUser } = await import('@/lib/auth');
       const authUser = await getAuthUser();
       const currentUserId = authUser?.id;
@@ -227,6 +355,7 @@ export function DiscoverScreen() {
         Alert.alert('Sign in required', 'You must be logged in to send requests.');
         return;
       }
+      if (currentUserId === user.id || sentRequestIds.has(user.id)) return;
       const senderName = await messagesAPI.getProfileName(currentUserId);
       await messagesAPI.createRequest({
         sender_id: currentUserId,
@@ -236,9 +365,12 @@ export function DiscoverScreen() {
         message: 'Hi, I would like to start a conversation about exchanging skills.',
         status: 'pending',
       });
-      Alert.alert('Success', `Exchange request sent to ${user.name}!`);
+      setSentRequestIds((prev) => new Set(prev).add(user.id));
+      setNotice(`Exchange request sent to ${user.name}.`);
     } catch {
-      Alert.alert('Error', 'Could not send the request right now.');
+      setNotice('Could not send the request right now.');
+    } finally {
+      setSendingRequestId(null);
     }
   };
 
@@ -295,6 +427,24 @@ export function DiscoverScreen() {
       <ScrollView
         contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 100 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadDiscoverData(); }} />}>
+        {notice ? (
+          <Card style={styles.noticeCard}>
+            <Ionicons name="information-circle" size={18} color={Brand.indigo600} />
+            <Text style={styles.noticeText}>{notice}</Text>
+          </Card>
+        ) : null}
+
+        {!currentProfileCompleted ? (
+          <Card style={styles.warningCard}>
+            <Ionicons name="alert-circle" size={18} color={Brand.amber600} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.warningTitle}>Complete your profile for better matches.</Text>
+              <Text style={styles.warningText}>Add skills you offer and skills you want to learn to improve recommendations.</Text>
+            </View>
+            <Button title="Update" size="sm" onPress={() => router.push('/(tabs)/profile')} />
+          </Card>
+        ) : null}
+
         {!searchQuery && activeTab === 'matches' && (
           <Card style={styles.heroCard}>
             <View style={styles.heroBadge}>
@@ -326,8 +476,10 @@ export function DiscoverScreen() {
                 <Text style={styles.marketScore}>{skill.score}% market</Text>
               </Card>
             ))
-          : filteredUsers.map((user) => {
+            : (activeTab === 'matches' ? filteredMatchedUsers : filteredUsers).map((user) => {
               const matchColors = getMatchColors(user.matchType);
+              const isRequested = sentRequestIds.has(user.id);
+              const isSending = sendingRequestId === user.id;
               return (
                 <Card key={user.id} style={styles.userCard}>
                   <View style={styles.userTop}>
@@ -346,13 +498,61 @@ export function DiscoverScreen() {
                   </View>
                   <View style={styles.userActions}>
                     <Button title="Profile" variant="outline" onPress={() => router.push(`/profile/${user.id}`)} style={{ flex: 1 }} />
-                    <Button title="Connect" onPress={() => handleRequest(user)} style={{ flex: 1 }} />
+                    <Button
+                      title={isRequested ? 'Requested' : isSending ? 'Sending...' : 'Connect'}
+                      onPress={() => handleRequest(user)}
+                      disabled={isRequested || isSending}
+                      style={{ flex: 1 }}
+                    />
                   </View>
                 </Card>
               );
             })}
 
-        {(activeTab === 'skills' ? filteredSkills : filteredUsers).length === 0 && (
+        {activeTab === 'matches' && filteredMatchedPosts.length > 0 ? (
+          <View style={{ marginTop: 6 }}>
+            <Text style={styles.sectionHeading}>Matched Posts</Text>
+            {filteredMatchedPosts.map((post) => {
+              const matchColors = getMatchColors(post.matchType);
+              return (
+                <Card key={post.id} style={styles.postCard}>
+                  <View style={styles.postHeader}>
+                    <View style={styles.postAuthorWrap}>
+                      <Image source={{ uri: post.authorAvatar }} style={styles.postAuthorAvatar} />
+                      <View>
+                        <Text style={styles.postAuthor}>{post.authorName}</Text>
+                        <Text style={styles.postTime}>{new Date(post.createdAt).toLocaleDateString()}</Text>
+                      </View>
+                    </View>
+                    <View style={[styles.matchBadge, { backgroundColor: matchColors.bg }]}>
+                      <Text style={[styles.matchBadgeText, { color: matchColors.text }]}>{post.matchType}</Text>
+                    </View>
+                  </View>
+                  <Text style={styles.postContent}>{post.content}</Text>
+                  {post.skillTags.length > 0 && (
+                    <View style={styles.postTagsRow}>
+                      {post.skillTags.slice(0, 4).map((tag) => (
+                        <View key={`${post.id}-${tag}`} style={styles.postTag}>
+                          <Text style={styles.postTagText}>{tag}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                  <View style={styles.postFooter}>
+                    <Text style={styles.postScore}>{post.matchScore}% match</Text>
+                    <Button title="View Author" size="sm" variant="outline" onPress={() => router.push(`/profile/${post.authorId}`)} />
+                  </View>
+                </Card>
+              );
+            })}
+          </View>
+        ) : null}
+
+        {(activeTab === 'skills'
+          ? filteredSkills
+          : activeTab === 'matches'
+            ? [...filteredMatchedUsers, ...filteredMatchedPosts]
+            : filteredUsers).length === 0 && (
           <Card style={styles.empty}>
             <Text style={styles.emptyTitle}>No results found</Text>
             <Button title="Reset Filters" variant="outline" onPress={() => { setSearchQuery(''); setSelectedLanguage('all'); setSelectedAvailability('all'); setSelectedMatchType('all'); }} />
@@ -409,6 +609,11 @@ const styles = StyleSheet.create({
   tabText: { fontWeight: '800', fontSize: 13, color: Brand.slate500 },
   tabTextActive: { color: '#fff' },
   heroCard: { marginBottom: 16 },
+  noticeCard: { marginBottom: 12, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  noticeText: { color: Brand.indigo700, fontWeight: '700', flex: 1 },
+  warningCard: { marginBottom: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  warningTitle: { color: Brand.amber600, fontWeight: '900' },
+  warningText: { color: Brand.slate600, fontSize: 12, marginTop: 2 },
   heroBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', backgroundColor: '#eef2ff', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999 },
   heroBadgeText: { fontSize: 11, fontWeight: '900', color: Brand.indigo600, textTransform: 'uppercase' },
   heroTitle: { fontSize: 26, fontWeight: '900', marginTop: 12, color: Brand.slate900 },
@@ -424,6 +629,19 @@ const styles = StyleSheet.create({
   userStats: { flexDirection: 'row', gap: 16, marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: Brand.slate100 },
   stat: { fontWeight: '800', fontSize: 13, color: Brand.slate700 },
   userActions: { flexDirection: 'row', gap: 12, marginTop: 16 },
+  sectionHeading: { fontSize: 19, fontWeight: '900', color: Brand.slate900, marginBottom: 10, marginTop: 2 },
+  postCard: { marginBottom: 12 },
+  postHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  postAuthorWrap: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
+  postAuthorAvatar: { width: 42, height: 42, borderRadius: 12 },
+  postAuthor: { fontWeight: '800', color: Brand.slate900 },
+  postTime: { fontSize: 12, color: Brand.slate400 },
+  postContent: { marginTop: 12, color: Brand.slate700, lineHeight: 20, fontWeight: '500' },
+  postTagsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
+  postTag: { backgroundColor: Brand.slate100, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
+  postTagText: { fontWeight: '700', color: Brand.slate600, fontSize: 11 },
+  postFooter: { marginTop: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  postScore: { color: Brand.indigo600, fontWeight: '900' },
   skillCard: { marginBottom: 16 },
   skillCategory: { fontSize: 10, fontWeight: '900', color: Brand.purple600, textTransform: 'uppercase' },
   skillName: { fontSize: 24, fontWeight: '900', marginTop: 8 },
@@ -445,3 +663,61 @@ const styles = StyleSheet.create({
   filterChipTextOn: { fontWeight: '800', color: Brand.indigo600, fontSize: 12 },
   availGrid: { flexDirection: 'row', flexWrap: 'wrap' },
 });
+
+const buildDiscoverPost = (
+  post: {
+    id: string;
+    content: string;
+    author_id: string;
+    post_type: 'offer' | 'learn' | 'general' | 'collab';
+    skill_tags: string[] | null;
+    created_at: string;
+    author: { full_name: string | null; avatar_url: string | null } | null;
+  },
+  myOffered: string[],
+  myWanted: string[],
+  preferences: MatchingPreferences
+): DiscoverPost => {
+  const tags = post.skill_tags ?? [];
+  const normalizedTags = tags.map((t) => t.toLowerCase());
+
+  const teachScore = myWanted.filter((skill) => normalizedTags.includes(skill.toLowerCase())).length;
+  const needScore = myOffered.filter((skill) => normalizedTags.includes(skill.toLowerCase())).length;
+
+  let score = 0;
+  if (teachScore > 0) score += 36;
+  if (needScore > 0) score += 34;
+  if (post.post_type === 'collab') score += 12;
+  if (post.post_type === 'offer' && teachScore > 0) score += 10;
+  if (post.post_type === 'learn' && needScore > 0) score += 10;
+
+  if (preferences.prioritize_mutual_exchange && teachScore > 0 && needScore > 0) {
+    score += 8;
+  }
+
+  const clamped = Math.min(98, score);
+
+  let matchType: MatchType = 'Suggested';
+  if (teachScore > 0 && needScore > 0) {
+    matchType = clamped >= 85 ? 'Strong Match' : 'Mutual Exchange';
+  } else if (teachScore > 0) {
+    matchType = 'Can Teach You';
+  } else if (needScore > 0) {
+    matchType = 'Needs Your Skill';
+  }
+
+  return {
+    id: post.id,
+    authorId: post.author_id,
+    authorName: post.author?.full_name || 'SkillSwap Member',
+    authorAvatar:
+      post.author?.avatar_url ||
+      `https://ui-avatars.com/api/?name=${encodeURIComponent(post.author?.full_name || 'User')}&background=4f46e5&color=fff`,
+    content: post.content,
+    postType: post.post_type,
+    skillTags: tags,
+    createdAt: post.created_at,
+    matchScore: clamped,
+    matchType,
+  };
+};

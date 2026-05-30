@@ -5,11 +5,13 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -17,7 +19,20 @@ import { Brand } from '@/constants/brand';
 import { adminDeleteCommunityPost, loadCommunityPosts, type CommunityPostRecord } from '@/services/api/communityPosts';
 import { supabase } from '@/services/supabase/client';
 
-type AdminTab = 'overview' | 'users' | 'posts';
+type AdminTab = 'overview' | 'users' | 'posts' | 'skills' | 'flags' | 'premium';
+
+const TAB_LIST: { id: AdminTab; label: string; icon: string }[] = [
+  { id: 'overview', label: 'Overview', icon: 'grid-outline' },
+  { id: 'users', label: 'Users', icon: 'people-outline' },
+  { id: 'posts', label: 'Posts', icon: 'document-text-outline' },
+  { id: 'skills', label: 'Skills', icon: 'code-slash-outline' },
+  { id: 'flags', label: 'Flags', icon: 'flag-outline' },
+  { id: 'premium', label: 'Premium', icon: 'diamond-outline' },
+];
+
+type SkillRow = { id: string; name: string; category: string; status: string; created_at: string };
+type PremiumRequestRow = { id: string; user_id: string; status: string; created_at: string; profiles?: { full_name: string | null } | { full_name: string | null }[] };
+type FeatureFlagRow = Record<string, any>;
 
 export function AdminScreen() {
   const insets = useSafeAreaInsets();
@@ -28,6 +43,21 @@ export function AdminScreen() {
   const [posts, setPosts] = useState<CommunityPostRecord[]>([]);
   const [userSearch, setUserSearch] = useState('');
   const [postsSearch, setPostsSearch] = useState('');
+
+  // Skills state
+  const [pendingSkills, setPendingSkills] = useState<SkillRow[]>([]);
+  const [allSkills, setAllSkills] = useState<SkillRow[]>([]);
+  const [skillsSearch, setSkillsSearch] = useState('');
+  const [skillsFilter, setSkillsFilter] = useState<'all' | 'pending' | 'active' | 'rejected'>('all');
+
+  // Feature flags state
+  const [featureFlags, setFeatureFlags] = useState<FeatureFlagRow>({});
+  const [flagsSaving, setFlagsSaving] = useState(false);
+  const [flagsSuccess, setFlagsSuccess] = useState('');
+
+  // Premium requests state
+  const [premiumRequests, setPremiumRequests] = useState<PremiumRequestRow[]>([]);
+  const [premiumFilter, setPremiumFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('pending');
 
   const loadAdminData = useCallback(async () => {
     try {
@@ -48,11 +78,20 @@ export function AdminScreen() {
         setError('You do not have permission to access the admin dashboard.');
         return;
       }
-      const { data: usersData } = await supabase
-        .from('profiles')
-        .select('id, full_name, role, status, plan, is_verified, created_at')
-        .order('created_at', { ascending: false });
-      setUsers(usersData ?? []);
+
+      const [usersRes, skillsRes, flagsRes, premiumRes] = await Promise.all([
+        supabase.from('profiles').select('id, full_name, role, status, plan, is_verified, created_at').order('created_at', { ascending: false }),
+        supabase.from('skills').select('id, name, category, status, created_at').order('created_at', { ascending: false }),
+        supabase.from('platform_feature_flags').select('*').maybeSingle(),
+        supabase.from('premium_requests').select('id, user_id, status, created_at, profiles:profiles!premium_requests_user_id_fkey(full_name)').order('created_at', { ascending: false }),
+      ]);
+
+      setUsers(usersRes.data ?? []);
+      setAllSkills(skillsRes.data ?? []);
+      setPendingSkills((skillsRes.data ?? []).filter((s: SkillRow) => s.status === 'pending'));
+      if (flagsRes.data) setFeatureFlags(flagsRes.data);
+      setPremiumRequests((premiumRes.data ?? []) as PremiumRequestRow[]);
+
       const postsResult = await loadCommunityPosts();
       if (!postsResult.error) setPosts(postsResult.data ?? []);
     } catch {
@@ -72,8 +111,10 @@ export function AdminScreen() {
       active: users.filter((u) => u.status === 'active').length,
       banned: users.filter((u) => u.status === 'banned').length,
       posts: posts.length,
+      pendingSkills: pendingSkills.length,
+      premiumPending: premiumRequests.filter((r) => r.status === 'pending').length,
     }),
-    [users, posts]
+    [users, posts, pendingSkills, premiumRequests]
   );
 
   const filteredUsers = useMemo(() => {
@@ -87,6 +128,18 @@ export function AdminScreen() {
     if (!q) return posts;
     return posts.filter((p) => p.content.toLowerCase().includes(q));
   }, [posts, postsSearch]);
+
+  const filteredSkills = useMemo(() => {
+    let list = skillsFilter === 'all' ? allSkills : allSkills.filter((s) => s.status === skillsFilter);
+    const q = skillsSearch.trim().toLowerCase();
+    if (q) list = list.filter((s) => s.name.toLowerCase().includes(q) || s.category.toLowerCase().includes(q));
+    return list;
+  }, [allSkills, skillsFilter, skillsSearch]);
+
+  const filteredPremium = useMemo(() => {
+    if (premiumFilter === 'all') return premiumRequests;
+    return premiumRequests.filter((r) => r.status === premiumFilter);
+  }, [premiumRequests, premiumFilter]);
 
   const toggleUserStatus = async (user: any) => {
     const next = user.status === 'banned' ? 'active' : 'banned';
@@ -109,6 +162,56 @@ export function AdminScreen() {
     ]);
   };
 
+  // Skills actions
+  const handleSkillAction = async (skillId: string, action: 'active' | 'rejected') => {
+    const { error: err } = await supabase.from('skills').update({ status: action }).eq('id', skillId);
+    if (err) Alert.alert('Error', err.message);
+    else loadAdminData();
+  };
+
+  const handleDeleteSkill = (skillId: string, name: string) => {
+    Alert.alert('Delete Skill', `Permanently delete "${name}"?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          const { error: err } = await supabase.from('skills').delete().eq('id', skillId);
+          if (err) Alert.alert('Error', err.message);
+          else loadAdminData();
+        },
+      },
+    ]);
+  };
+
+  // Feature flags actions
+  const handleSaveFlags = async () => {
+    try {
+      setFlagsSaving(true);
+      const { id, created_at, updated_at, ...flags } = featureFlags;
+      await supabase.from('platform_feature_flags').upsert({ id: id || 1, ...flags });
+      setFlagsSuccess('Feature flags saved!');
+      setTimeout(() => setFlagsSuccess(''), 3000);
+    } catch {
+      Alert.alert('Error', 'Failed to save feature flags.');
+    } finally {
+      setFlagsSaving(false);
+    }
+  };
+
+  // Premium request actions
+  const handlePremiumAction = async (requestId: string, userId: string, action: 'approved' | 'rejected') => {
+    try {
+      await supabase.from('premium_requests').update({ status: action }).eq('id', requestId);
+      if (action === 'approved') {
+        await supabase.from('profiles').update({ plan: 'premium' }).eq('id', userId);
+      }
+      loadAdminData();
+    } catch {
+      Alert.alert('Error', `Failed to ${action} request.`);
+    }
+  };
+
   if (loading) {
     return (
       <View style={[styles.centered, { paddingTop: insets.top }]}>
@@ -120,6 +223,7 @@ export function AdminScreen() {
   if (error) {
     return (
       <View style={[styles.centered, { padding: 24, paddingTop: insets.top }]}>
+        <Ionicons name="shield" size={48} color={Brand.rose600} />
         <Text style={styles.errorTitle}>Admin Access Denied</Text>
         <Text style={styles.errorBody}>{error}</Text>
       </View>
@@ -134,42 +238,70 @@ export function AdminScreen() {
       </View>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabs} contentContainerStyle={{ paddingHorizontal: 16 }}>
-        {(['overview', 'users', 'posts'] as AdminTab[]).map((tab) => (
-          <Pressable key={tab} onPress={() => setActiveTab(tab)} style={[styles.tab, activeTab === tab && styles.tabActive]}>
-            <Text style={[styles.tabText, activeTab === tab && styles.tabTextActive]}>{tab}</Text>
+        {TAB_LIST.map((tab) => (
+          <Pressable key={tab.id} onPress={() => setActiveTab(tab.id)} style={[styles.tab, activeTab === tab.id && styles.tabActive]}>
+            <Ionicons name={tab.icon as any} size={16} color={activeTab === tab.id ? Brand.indigo600 : Brand.slate500} />
+            <Text style={[styles.tabText, activeTab === tab.id && styles.tabTextActive]}>{tab.label}</Text>
+            {tab.id === 'skills' && stats.pendingSkills > 0 && (
+              <View style={styles.badge}><Text style={styles.badgeText}>{stats.pendingSkills}</Text></View>
+            )}
+            {tab.id === 'premium' && stats.premiumPending > 0 && (
+              <View style={styles.badge}><Text style={styles.badgeText}>{stats.premiumPending}</Text></View>
+            )}
           </Pressable>
         ))}
       </ScrollView>
 
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 24 }}>
+        {/* Overview Tab */}
         {activeTab === 'overview' && (
           <View style={styles.statGrid}>
             <Card style={styles.statCard}>
+              <Ionicons name="people" size={24} color={Brand.indigo600} />
               <Text style={styles.statVal}>{stats.users}</Text>
               <Text style={styles.statLbl}>Total Users</Text>
             </Card>
             <Card style={styles.statCard}>
-              <Text style={styles.statVal}>{stats.active}</Text>
+              <Ionicons name="checkmark-circle" size={24} color={Brand.emerald500} />
+              <Text style={[styles.statVal, { color: Brand.emerald600 }]}>{stats.active}</Text>
               <Text style={styles.statLbl}>Active</Text>
             </Card>
             <Card style={styles.statCard}>
+              <Ionicons name="ban" size={24} color={Brand.rose600} />
               <Text style={[styles.statVal, { color: Brand.rose600 }]}>{stats.banned}</Text>
               <Text style={styles.statLbl}>Banned</Text>
             </Card>
             <Card style={styles.statCard}>
+              <Ionicons name="document-text" size={24} color={Brand.purple600} />
               <Text style={styles.statVal}>{stats.posts}</Text>
               <Text style={styles.statLbl}>Posts</Text>
+            </Card>
+            <Card style={styles.statCard}>
+              <Ionicons name="code-slash" size={24} color={Brand.amber600} />
+              <Text style={[styles.statVal, { color: Brand.amber600 }]}>{stats.pendingSkills}</Text>
+              <Text style={styles.statLbl}>Pending Skills</Text>
+            </Card>
+            <Card style={styles.statCard}>
+              <Ionicons name="diamond" size={24} color={Brand.violet600} />
+              <Text style={[styles.statVal, { color: Brand.violet600 }]}>{stats.premiumPending}</Text>
+              <Text style={styles.statLbl}>Premium Requests</Text>
             </Card>
           </View>
         )}
 
+        {/* Users Tab */}
         {activeTab === 'users' && (
           <>
             <TextInput value={userSearch} onChangeText={setUserSearch} placeholder="Search users..." style={styles.search} />
             {filteredUsers.map((user) => (
               <Card key={user.id} style={styles.rowCard}>
-                <Text style={styles.rowTitle}>{user.full_name || 'Unnamed'}</Text>
-                <Text style={styles.rowSub}>{user.role} · {user.plan} · {user.status}</Text>
+                <View style={styles.rowHeader}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.rowTitle}>{user.full_name || 'Unnamed'}</Text>
+                    <Text style={styles.rowSub}>{user.role} · {user.plan} · {user.status}</Text>
+                  </View>
+                  {user.is_verified && <Ionicons name="shield-checkmark" size={18} color={Brand.indigo600} />}
+                </View>
                 <Button
                   title={user.status === 'banned' ? 'Unban' : 'Ban'}
                   variant="outline"
@@ -182,6 +314,7 @@ export function AdminScreen() {
           </>
         )}
 
+        {/* Posts Tab */}
         {activeTab === 'posts' && (
           <>
             <TextInput value={postsSearch} onChangeText={setPostsSearch} placeholder="Search posts..." style={styles.search} />
@@ -194,6 +327,137 @@ export function AdminScreen() {
             ))}
           </>
         )}
+
+        {/* Skills Tab */}
+        {activeTab === 'skills' && (
+          <>
+            <TextInput value={skillsSearch} onChangeText={setSkillsSearch} placeholder="Search skills..." style={styles.search} />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
+              {(['all', 'pending', 'active', 'rejected'] as const).map((f) => (
+                <Pressable key={f} onPress={() => setSkillsFilter(f)} style={[styles.filterChip, skillsFilter === f && styles.filterChipActive]}>
+                  <Text style={[styles.filterText, skillsFilter === f && styles.filterTextActive]}>
+                    {f === 'all' ? `All (${allSkills.length})` : f === 'pending' ? `Pending (${pendingSkills.length})` : f}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            {filteredSkills.map((skill) => (
+              <Card key={skill.id} style={styles.rowCard}>
+                <View style={styles.rowHeader}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.rowTitle}>{skill.name}</Text>
+                    <Text style={styles.rowSub}>{skill.category} · {skill.status}</Text>
+                  </View>
+                  <View style={[styles.statusDot, skill.status === 'active' ? styles.dotActive : skill.status === 'pending' ? styles.dotPending : styles.dotRejected]} />
+                </View>
+                <View style={styles.skillActions}>
+                  {skill.status !== 'active' && (
+                    <Button title="Approve" size="sm" onPress={() => handleSkillAction(skill.id, 'active')} style={{ backgroundColor: Brand.emerald600 }} />
+                  )}
+                  {skill.status !== 'rejected' && (
+                    <Button title="Reject" size="sm" variant="outline" onPress={() => handleSkillAction(skill.id, 'rejected')} />
+                  )}
+                  <Pressable onPress={() => handleDeleteSkill(skill.id, skill.name)} style={styles.deleteBtn}>
+                    <Ionicons name="trash-outline" size={18} color={Brand.rose600} />
+                  </Pressable>
+                </View>
+              </Card>
+            ))}
+            {filteredSkills.length === 0 && (
+              <Card style={{ alignItems: 'center', padding: 32 }}>
+                <Ionicons name="search" size={32} color={Brand.slate400} />
+                <Text style={{ color: Brand.slate500, marginTop: 8, fontWeight: '600' }}>No skills found</Text>
+              </Card>
+            )}
+          </>
+        )}
+
+        {/* Feature Flags Tab */}
+        {activeTab === 'flags' && (
+          <>
+            <Card>
+              <Text style={styles.flagsTitle}>Platform Feature Flags</Text>
+              <Text style={styles.flagsDesc}>Enable or disable features across the entire platform</Text>
+
+              {flagsSuccess ? (
+                <View style={styles.flagsSuccess}>
+                  <Ionicons name="checkmark-circle" size={16} color={Brand.emerald700} />
+                  <Text style={{ color: Brand.emerald700, fontWeight: '700' }}>{flagsSuccess}</Text>
+                </View>
+              ) : null}
+
+              {Object.entries(featureFlags)
+                .filter(([key]) => !['id', 'created_at', 'updated_at'].includes(key))
+                .map(([key, value]) => (
+                  <View key={key} style={styles.flagRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.flagLabel}>{key.replace(/_/g, ' ')}</Text>
+                    </View>
+                    <Switch
+                      value={Boolean(value)}
+                      onValueChange={(v) => setFeatureFlags({ ...featureFlags, [key]: v })}
+                      trackColor={{ true: Brand.indigo600, false: Brand.slate200 }}
+                    />
+                  </View>
+                ))}
+
+              <Button title="Save Flags" loading={flagsSaving} onPress={handleSaveFlags} style={{ marginTop: 16 }} />
+            </Card>
+          </>
+        )}
+
+        {/* Premium Requests Tab */}
+        {activeTab === 'premium' && (
+          <>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
+              {(['pending', 'approved', 'rejected', 'all'] as const).map((f) => (
+                <Pressable key={f} onPress={() => setPremiumFilter(f)} style={[styles.filterChip, premiumFilter === f && styles.filterChipActive]}>
+                  <Text style={[styles.filterText, premiumFilter === f && styles.filterTextActive]}>{f}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            {filteredPremium.length === 0 ? (
+              <Card style={{ alignItems: 'center', padding: 32 }}>
+                <Ionicons name="diamond-outline" size={32} color={Brand.slate400} />
+                <Text style={{ color: Brand.slate500, marginTop: 8, fontWeight: '600' }}>No {premiumFilter} requests</Text>
+              </Card>
+            ) : (
+              filteredPremium.map((req) => (
+                <Card key={req.id} style={styles.rowCard}>
+                  <View style={styles.rowHeader}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.rowTitle}>{Array.isArray(req.profiles) ? req.profiles[0]?.full_name : req.profiles?.full_name || 'Unknown User'}</Text>
+                      <Text style={styles.rowSub}>
+                        Status: {req.status} · {new Date(req.created_at).toLocaleDateString()}
+                      </Text>
+                    </View>
+                    <View style={[
+                      styles.statusDot,
+                      req.status === 'approved' ? styles.dotActive : req.status === 'pending' ? styles.dotPending : styles.dotRejected,
+                    ]} />
+                  </View>
+                  {req.status === 'pending' && (
+                    <View style={styles.premiumActions}>
+                      <Button
+                        title="Approve"
+                        size="sm"
+                        onPress={() => handlePremiumAction(req.id, req.user_id, 'approved')}
+                        style={{ flex: 1, backgroundColor: Brand.emerald600 }}
+                      />
+                      <Button
+                        title="Reject"
+                        size="sm"
+                        variant="outline"
+                        onPress={() => handlePremiumAction(req.id, req.user_id, 'rejected')}
+                        style={{ flex: 1 }}
+                      />
+                    </View>
+                  )}
+                </Card>
+              ))
+            )}
+          </>
+        )}
       </ScrollView>
     </View>
   );
@@ -201,23 +465,42 @@ export function AdminScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Brand.slate50 },
-  centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
   header: { padding: 16, backgroundColor: Brand.slate900 },
   title: { fontSize: 26, fontWeight: '900', color: '#fff' },
   sub: { color: Brand.slate400, marginTop: 4 },
-  errorTitle: { fontSize: 22, fontWeight: '900' },
+  errorTitle: { fontSize: 22, fontWeight: '900', marginTop: 8 },
   errorBody: { textAlign: 'center', color: Brand.slate600, marginTop: 8 },
   tabs: { maxHeight: 48, backgroundColor: '#fff' },
-  tab: { paddingHorizontal: 16, paddingVertical: 12, marginRight: 8 },
+  tab: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 12, marginRight: 4 },
   tabActive: { borderBottomWidth: 2, borderBottomColor: Brand.indigo600 },
-  tabText: { fontWeight: '700', color: Brand.slate500, textTransform: 'capitalize' },
+  tabText: { fontWeight: '700', color: Brand.slate500, textTransform: 'capitalize', fontSize: 13 },
   tabTextActive: { color: Brand.indigo600 },
+  badge: { backgroundColor: Brand.rose600, borderRadius: 10, minWidth: 20, height: 20, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  badgeText: { color: '#fff', fontSize: 10, fontWeight: '900' },
   statGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  statCard: { width: '47%', alignItems: 'center' },
+  statCard: { width: '47%', alignItems: 'center', gap: 8 },
   statVal: { fontSize: 28, fontWeight: '900', color: Brand.indigo600 },
-  statLbl: { fontSize: 12, fontWeight: '800', color: Brand.slate500, marginTop: 4, textTransform: 'uppercase' },
+  statLbl: { fontSize: 12, fontWeight: '800', color: Brand.slate500, textTransform: 'uppercase' },
   search: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: Brand.slate200, padding: 12, marginBottom: 12 },
   rowCard: { marginBottom: 12 },
+  rowHeader: { flexDirection: 'row', alignItems: 'center' },
   rowTitle: { fontWeight: '800', fontSize: 15 },
   rowSub: { color: Brand.slate500, fontSize: 12, marginTop: 4, textTransform: 'capitalize' },
+  filterChip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: '#fff', marginRight: 8, borderWidth: 1, borderColor: Brand.slate200 },
+  filterChipActive: { backgroundColor: Brand.slate900, borderColor: Brand.slate900 },
+  filterText: { fontWeight: '800', fontSize: 12, color: Brand.slate600, textTransform: 'capitalize' },
+  filterTextActive: { color: '#fff' },
+  statusDot: { width: 10, height: 10, borderRadius: 5 },
+  dotActive: { backgroundColor: Brand.emerald500 },
+  dotPending: { backgroundColor: Brand.amber600 },
+  dotRejected: { backgroundColor: Brand.rose600 },
+  skillActions: { flexDirection: 'row', gap: 8, marginTop: 10, alignItems: 'center' },
+  deleteBtn: { padding: 8, borderRadius: 8, backgroundColor: Brand.rose50 },
+  flagsTitle: { fontSize: 18, fontWeight: '900', marginBottom: 4 },
+  flagsDesc: { fontSize: 13, color: Brand.slate500, marginBottom: 16 },
+  flagsSuccess: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: Brand.emerald50, padding: 10, borderRadius: 10, marginBottom: 12 },
+  flagRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: Brand.slate100 },
+  flagLabel: { fontWeight: '600', color: Brand.slate700, textTransform: 'capitalize' },
+  premiumActions: { flexDirection: 'row', gap: 8, marginTop: 10 },
 });

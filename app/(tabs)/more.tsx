@@ -11,7 +11,7 @@ import { getAuthUser } from '@/lib/auth';
 import { getSupabaseClient } from '@/services/supabase/client';
 
 type Link = {
-  href: '/settings' | '/notifications' | '/sessions' | '/community/create' | '/community/liked' | '/community/saved' | '/admin' | '/(auth)/login' | '/(auth)/register';
+  href: '/settings' | '/notifications' | '/sessions' | '/community/create' | '/community/liked' | '/community/saved' | '/admin' | '/premium' | '/(auth)/login' | '/(auth)/register';
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
   sub: string;
@@ -22,6 +22,7 @@ const BASE_LINKS: Link[] = [
   { href: '/sessions', icon: 'calendar-outline', label: 'My Sessions', sub: 'Upcoming and past skill exchanges' },
   { href: '/settings', icon: 'settings-outline', label: 'Settings', sub: 'Privacy, messaging, notifications' },
   { href: '/notifications', icon: 'notifications-outline', label: 'Notifications', sub: 'Likes, requests, meetings' },
+  { href: '/premium', icon: 'diamond-outline', label: 'Premium Upgrade', sub: 'AI matching, advanced controls' },
   { href: '/community/create', icon: 'create-outline', label: 'My Posts', sub: 'Manage your community posts' },
   { href: '/community/liked', icon: 'heart-outline', label: 'Liked Posts', sub: 'Posts you appreciated' },
   { href: '/community/saved', icon: 'bookmark-outline', label: 'Saved Posts', sub: 'Bookmarked for later' },

@@ -24,6 +24,7 @@ export default function RootLayout() {
         <Stack.Screen name="sessions" options={{ title: 'My Sessions', headerShown: true }} />
         <Stack.Screen name="settings" options={{ title: 'Settings', headerShown: true }} />
         <Stack.Screen name="notifications" options={{ title: 'Notifications', headerShown: true }} />
+        <Stack.Screen name="premium" options={{ title: 'Premium Upgrade', headerShown: true }} />
         <Stack.Screen name="admin" options={{ title: 'Admin', headerShown: false }} />
         <Stack.Screen name="community/create" options={{ title: 'My Posts', headerShown: true }} />
         <Stack.Screen name="community/liked" options={{ title: 'Liked Posts', headerShown: true }} />
