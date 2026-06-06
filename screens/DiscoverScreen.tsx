@@ -16,9 +16,21 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AiResultsBookModal } from '@/components/discover/AiResultsBookModal';
+import { AiSearchConfirmModal } from '@/components/discover/AiSearchConfirmModal';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Brand } from '@/constants/brand';
+import {
+  applyAiPostSearchResult,
+  applyAiSearchResult,
+  buildAiProfileIntent,
+  buildAiResultCards,
+  getAiSearchErrorMessage,
+  toAiDiscoverCandidate,
+  toAiDiscoverPostCandidate,
+  type AiResultCard,
+} from '@/lib/discoverAiUtils';
 import {
   buildSkillCards,
   calculateMatch,
@@ -28,7 +40,12 @@ import {
   getSkillNames,
   type MatchType,
 } from '@/lib/discoverUtils';
-import { isMessagingSchemaMissing, messagesAPI } from '@/services/api/messages';
+import {
+  aiDiscoverAPI,
+  type AiDiscoverCurrentUser,
+  type AiDiscoverResult,
+} from '@/services/api/aiDiscover';
+import { isMessagingSchemaMissing, messagesAPI, type ContactState } from '@/services/api/messages';
 import { supabase } from '@/services/supabase/client';
 
 type ActiveTab = 'matches' | 'people' | 'skills';
@@ -51,6 +68,7 @@ type DiscoverUser = {
   rank: string;
   matchScore: number;
   matchType: MatchType;
+  reasons?: string[];
 };
 
 type SkillCardData = {
@@ -73,6 +91,7 @@ type DiscoverPost = {
   createdAt: string;
   matchScore: number;
   matchType: MatchType;
+  reasons?: string[];
 };
 
 type MatchingPreferences = {
@@ -99,6 +118,15 @@ const TABS: { id: ActiveTab; label: string; icon: keyof typeof Ionicons.glyphMap
   { id: 'skills', label: 'Skills', icon: 'book' },
 ];
 
+const SORT_OPTIONS: { value: SortKey; label: string }[] = [
+  { value: 'recommended', label: 'Recommended' },
+  { value: 'rating', label: 'Top rated' },
+  { value: 'sessions', label: 'Most active' },
+  { value: 'points', label: 'Most points' },
+];
+
+const MATCH_TYPES = ['all', 'Strong Match', 'Mutual Exchange', 'Can Teach You', 'Needs Your Skill', 'Suggested'] as const;
+
 export function DiscoverScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -115,10 +143,31 @@ export function DiscoverScreen() {
   const [currentProfileCompleted, setCurrentProfileCompleted] = useState(false);
   const [sendingRequestId, setSendingRequestId] = useState<string | null>(null);
   const [sentRequestIds, setSentRequestIds] = useState<Set<string>>(new Set());
+  const [contactStates, setContactStates] = useState<Record<string, ContactState>>({});
   const [users, setUsers] = useState<DiscoverUser[]>([]);
   const [matchedPosts, setMatchedPosts] = useState<DiscoverPost[]>([]);
   const [skills, setSkills] = useState<SkillCardData[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [currentAiContext, setCurrentAiContext] = useState<AiDiscoverCurrentUser | null>(null);
+  const [aiCandidateUsers, setAiCandidateUsers] = useState<DiscoverUser[]>([]);
+  const [aiCandidatePosts, setAiCandidatePosts] = useState<DiscoverPost[]>([]);
+  const [aiSearching, setAiSearching] = useState(false);
+  const [aiResults, setAiResults] = useState<Record<string, AiDiscoverResult>>({});
+  const [aiPostResults, setAiPostResults] = useState<Record<string, AiDiscoverResult>>({});
+  const [aiResultCards, setAiResultCards] = useState<AiResultCard[]>([]);
+  const [aiResultPage, setAiResultPage] = useState(0);
+  const [aiSearchQuery, setAiSearchQuery] = useState('');
+  const [aiNotice, setAiNotice] = useState('');
+  const [aiUsage, setAiUsage] = useState<{
+    used: number;
+    limit: number;
+    remaining: number | null;
+    renewal: 'daily' | 'weekly' | 'monthly';
+    renewsAt: string;
+  } | null>(null);
+  const [showAiConfirm, setShowAiConfirm] = useState(false);
+  const [showAiResults, setShowAiResults] = useState(false);
 
   const loadDiscoverData = useCallback(async () => {
     try {
@@ -131,10 +180,13 @@ export function DiscoverScreen() {
         return;
       }
       const userId = authUser.id;
+      setCurrentUserId(userId);
 
       const { data: profilesData, error: profilesError } = await supabase
         .from('profiles')
-        .select('id, full_name, bio, headline, avatar_url, languages, availability, profile_completed, visibility_status, status')
+        .select(
+          'id, full_name, bio, headline, avatar_url, languages, availability, profile_completed, visibility_status, status, plan'
+        )
         .eq('status', 'active');
       if (profilesError) throw profilesError;
 
@@ -272,6 +324,45 @@ export function DiscoverScreen() {
         .sort((a, b) => b.matchScore - a.matchScore);
 
       setUsers(discovered);
+      setAiCandidateUsers(discovered);
+
+      const contactStateEntries = await Promise.all(
+        discovered.map(async (user) => {
+          try {
+            const state = await messagesAPI.getContactStateWithUser(userId, user.id);
+            return [user.id, state] as const;
+          } catch {
+            return [user.id, { status: requestedIds.has(user.id) ? 'pending' : 'none' } as ContactState] as const;
+          }
+        })
+      );
+      setContactStates(Object.fromEntries(contactStateEntries));
+
+      const currentRating =
+        (reviewsData ?? []).filter((r: { reviewed_user_id: string }) => r.reviewed_user_id === userId).length > 0
+          ? (reviewsData ?? [])
+              .filter((r: { reviewed_user_id: string }) => r.reviewed_user_id === userId)
+              .reduce((s: number, r: { rating: number }) => s + Number(r.rating), 0) /
+            (reviewsData ?? []).filter((r: { reviewed_user_id: string }) => r.reviewed_user_id === userId).length
+          : 0;
+      const currentSessions = (exchangesData ?? []).filter(
+        (e: { status: string; giver_id: string; receiver_id: string }) =>
+          e.status === 'completed' && (e.giver_id === userId || e.receiver_id === userId)
+      ).length;
+
+      setCurrentAiContext({
+        id: userId,
+        plan: (currentProfile as { plan?: string } | undefined)?.plan,
+        profileCompleted: Boolean((currentProfile as { profile_completed?: boolean } | undefined)?.profile_completed),
+        rating: Number(currentRating.toFixed(1)),
+        sessions: currentSessions,
+        skillsOffered: myOffered,
+        skillsWanted: myWanted,
+        languages: currentProfile?.languages ?? [],
+        availability: formatAvailability(currentProfile?.availability),
+        headline: currentProfile?.headline ?? '',
+        bio: currentProfile?.bio ?? '',
+      });
 
       const discoveredPosts: DiscoverPost[] = postsData
         .filter((post: { author_id: string }) => post.author_id !== userId)
@@ -280,6 +371,7 @@ export function DiscoverScreen() {
         .sort((a, b) => b.matchScore - a.matchScore);
 
       setMatchedPosts(discoveredPosts);
+      setAiCandidatePosts(discoveredPosts);
       setSkills(
         buildSkillCards(
           userSkills as Array<{
@@ -300,12 +392,128 @@ export function DiscoverScreen() {
     loadDiscoverData();
   }, [loadDiscoverData]);
 
+  useEffect(() => {
+    if (!currentUserId) return;
+
+    const channel = supabase
+      .channel(`discover-requests:${currentUserId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'requests' }, (payload: any) => {
+        const nextRow = payload.new ?? {};
+        const oldRow = payload.old ?? {};
+        const affectsCurrentUser =
+          nextRow.sender_id === currentUserId ||
+          nextRow.receiver_id === currentUserId ||
+          oldRow.sender_id === currentUserId ||
+          oldRow.receiver_id === currentUserId;
+        if (affectsCurrentUser) void loadDiscoverData();
+      })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'conversation_participants' }, (payload: any) => {
+        if (payload.new?.user_id === currentUserId) void loadDiscoverData();
+      })
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [currentUserId, loadDiscoverData]);
+
+  const featuredStats = useMemo(
+    () => ({
+      visiblePeople: users.length,
+      strongMatches: users.filter((u) => u.matchType === 'Strong Match').length,
+      mutualMatches: users.filter((u) => u.matchType === 'Mutual Exchange').length,
+      skills: skills.length,
+    }),
+    [users, skills]
+  );
+
+  const clearAiState = () => {
+    setAiResults({});
+    setAiPostResults({});
+    setAiResultCards([]);
+    setShowAiResults(false);
+    setAiSearchQuery('');
+    setAiNotice('');
+  };
+
+  const openAiConfirm = async () => {
+    if (!currentAiContext) {
+      setAiNotice('Complete your profile so smart matching can understand you.');
+      return;
+    }
+    try {
+      const usage = await aiDiscoverAPI.getUsageSummary(currentAiContext.id);
+      setAiUsage(usage);
+      setShowAiConfirm(true);
+    } catch {
+      setShowAiConfirm(true);
+    }
+  };
+
+  const runAiSearch = async () => {
+    if (!currentAiContext || aiCandidateUsers.length === 0) {
+      setAiNotice('AI search needs visible people to rank.');
+      return;
+    }
+
+    setAiSearching(true);
+    setAiNotice('');
+
+    try {
+      const { data, error } = await aiDiscoverAPI.search({
+        query: buildAiProfileIntent(currentAiContext),
+        currentUser: currentAiContext,
+        candidates: [
+          ...aiCandidateUsers.map(toAiDiscoverCandidate),
+          ...aiCandidatePosts.map(toAiDiscoverPostCandidate),
+        ],
+      });
+
+      if (error) throw error;
+
+      const results = data?.results ?? [];
+      const userResults = results.filter((result) => !result.id.startsWith('post:'));
+      const postResults = results.filter((result) => result.id.startsWith('post:'));
+      const cards = buildAiResultCards({
+        results,
+        users: aiCandidateUsers,
+        posts: aiCandidatePosts,
+      });
+
+      setAiResults(Object.fromEntries(userResults.map((result) => [result.id, result])));
+      setAiPostResults(
+        Object.fromEntries(postResults.map((result) => [result.id.replace('post:', ''), result]))
+      );
+      setAiResultCards(cards);
+      setAiResultPage(0);
+      setAiSearchQuery(cards.length > 0 ? 'profile-match' : '');
+      setShowAiConfirm(false);
+      setShowAiResults(cards.length > 0);
+      setAiNotice(
+        cards.length > 0
+          ? `Smart matching found ${cards.length} strong candidates.`
+          : 'Smart matching did not find stronger matches yet.'
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      clearAiState();
+      setAiNotice(getAiSearchErrorMessage(message));
+    } finally {
+      setAiSearching(false);
+    }
+  };
+
   const languages = useMemo(() => ['all', ...Array.from(new Set(users.flatMap((u) => u.languages).filter(Boolean)))], [users]);
   const availabilities = ['all', 'Flexible', 'Weekdays', 'Weekends', 'Evenings'];
 
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    let result = users.filter((user) => {
+    const hasAiResults = aiSearchQuery.length > 0 && Object.keys(aiResults).length > 0;
+    const searchableUsers = hasAiResults
+      ? users.map((user) => applyAiSearchResult(user, aiResults[user.id]) as DiscoverUser)
+      : users;
+
+    let result = searchableUsers.filter((user) => {
       const matchesSearch =
         !q ||
         [user.name, user.headline, user.bio, user.matchType, ...user.languages, ...user.skillsOffered, ...user.skillsWanted]
@@ -321,8 +529,9 @@ export function DiscoverScreen() {
     if (sortBy === 'rating') result = [...result].sort((a, b) => b.rating - a.rating);
     if (sortBy === 'sessions') result = [...result].sort((a, b) => b.sessions - a.sessions);
     if (sortBy === 'points') result = [...result].sort((a, b) => b.points - a.points);
+    if (hasAiResults) result = [...result].sort((a, b) => b.matchScore - a.matchScore);
     return result;
-  }, [users, searchQuery, selectedLanguage, selectedAvailability, selectedMatchType, sortBy, activeTab]);
+  }, [users, searchQuery, selectedLanguage, selectedAvailability, selectedMatchType, sortBy, activeTab, aiSearchQuery, aiResults]);
 
   const filteredMatchedUsers = useMemo(() => {
     return filteredUsers.filter((u) => u.matchType !== 'Suggested');
@@ -330,21 +539,40 @@ export function DiscoverScreen() {
 
   const filteredMatchedPosts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return matchedPosts.filter((post) => {
+    const hasAiResults = aiSearchQuery.length > 0 && Object.keys(aiPostResults).length > 0;
+    const searchablePosts = hasAiResults
+      ? matchedPosts.map((post) => applyAiPostSearchResult(post, aiPostResults[post.id]) as DiscoverPost)
+      : matchedPosts;
+
+    return searchablePosts.filter((post) => {
       const matchesSearch =
         !q ||
         [post.authorName, post.content, post.matchType, ...post.skillTags].join(' ').toLowerCase().includes(q);
       const matchesType = selectedMatchType === 'all' || post.matchType === selectedMatchType;
       return matchesSearch && matchesType;
-    });
-  }, [matchedPosts, searchQuery, selectedMatchType]);
+    }).sort((a, b) => (hasAiResults ? b.matchScore - a.matchScore : 0));
+  }, [matchedPosts, searchQuery, selectedMatchType, aiSearchQuery, aiPostResults]);
 
   const filteredSkills = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return skills.filter((s) => !q || [s.name, s.category, ...s.tags].join(' ').toLowerCase().includes(q));
   }, [skills, searchQuery]);
 
+  const visibleItems =
+    activeTab === 'skills'
+      ? filteredSkills.length
+      : activeTab === 'matches'
+        ? filteredMatchedUsers.length + filteredMatchedPosts.length
+        : filteredUsers.length;
+
   const handleRequest = async (user: DiscoverUser) => {
+    const contactState = contactStates[user.id];
+    if (contactState?.status === 'conversation' && contactState.conversationId) {
+      router.push(`/(tabs)/messages?conversation=${contactState.conversationId}`);
+      return;
+    }
+    if (contactState?.status === 'pending' || sentRequestIds.has(user.id)) return;
+
     try {
       setSendingRequestId(user.id);
       setNotice('');
@@ -355,7 +583,7 @@ export function DiscoverScreen() {
         Alert.alert('Sign in required', 'You must be logged in to send requests.');
         return;
       }
-      if (currentUserId === user.id || sentRequestIds.has(user.id)) return;
+      if (currentUserId === user.id) return;
       const senderName = await messagesAPI.getProfileName(currentUserId);
       await messagesAPI.createRequest({
         sender_id: currentUserId,
@@ -366,8 +594,18 @@ export function DiscoverScreen() {
         status: 'pending',
       });
       setSentRequestIds((prev) => new Set(prev).add(user.id));
+      setContactStates((prev) => ({ ...prev, [user.id]: { status: 'pending' } }));
       setNotice(`Exchange request sent to ${user.name}.`);
-    } catch {
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '';
+      if (message === 'CONVERSATION_ALREADY_EXISTS') {
+        const conversationId = (err as Error & { conversationId?: string }).conversationId;
+        if (conversationId) {
+          setContactStates((prev) => ({ ...prev, [user.id]: { status: 'conversation', conversationId } }));
+          router.push(`/(tabs)/messages?conversation=${conversationId}`);
+          return;
+        }
+      }
       setNotice('Could not send the request right now.');
     } finally {
       setSendingRequestId(null);
@@ -397,19 +635,51 @@ export function DiscoverScreen() {
   return (
     <View style={styles.root}>
       <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <View style={styles.searchBox}>
-          <Ionicons name="search" size={22} color={Brand.slate400} />
-          <TextInput
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder="Search skills, mentors, or experts..."
-            style={styles.searchInput}
-          />
-          {searchQuery ? (
-            <Pressable onPress={() => setSearchQuery('')}>
-              <Ionicons name="close-circle" size={22} color={Brand.slate400} />
-            </Pressable>
-          ) : null}
+        <View style={styles.searchRow}>
+          <View style={styles.searchBox}>
+            <Ionicons name="search" size={22} color={Brand.slate400} />
+            <TextInput
+              value={searchQuery}
+              onChangeText={(text) => {
+                setSearchQuery(text);
+                if (aiSearchQuery) clearAiState();
+              }}
+              placeholder="Search by person, skill, language, or topic..."
+              style={styles.searchInput}
+            />
+            {searchQuery ? (
+              <Pressable
+                onPress={() => {
+                  setSearchQuery('');
+                  clearAiState();
+                }}>
+                <Ionicons name="close-circle" size={22} color={Brand.slate400} />
+              </Pressable>
+            ) : null}
+          </View>
+          <Pressable
+            onPress={openAiConfirm}
+            disabled={aiSearching}
+            style={[styles.smartMatchBtn, aiSearching && styles.smartMatchBtnDisabled]}>
+            {aiSearching ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <Ionicons name="flash" size={18} color="#fff" />
+            )}
+            <Text style={styles.smartMatchText}>Smart Match</Text>
+          </Pressable>
+        </View>
+        <View style={styles.toolbarRow}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }}>
+            {SORT_OPTIONS.map((opt) => (
+              <Pressable
+                key={opt.value}
+                onPress={() => setSortBy(opt.value)}
+                style={[styles.sortChip, sortBy === opt.value && styles.sortChipOn]}>
+                <Text style={[styles.sortChipText, sortBy === opt.value && styles.sortChipTextOn]}>{opt.label}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
           <Pressable onPress={() => setShowFilters(true)} style={styles.filterBtn}>
             <Ionicons name="options" size={20} color={Brand.slate600} />
           </Pressable>
@@ -427,12 +697,51 @@ export function DiscoverScreen() {
       <ScrollView
         contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 100 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadDiscoverData(); }} />}>
-        {notice ? (
+        {(notice || aiNotice) ? (
           <Card style={styles.noticeCard}>
             <Ionicons name="information-circle" size={18} color={Brand.indigo600} />
-            <Text style={styles.noticeText}>{notice}</Text>
+            <Text style={styles.noticeText}>{notice || aiNotice}</Text>
           </Card>
         ) : null}
+
+        <View style={styles.metricsRow}>
+          <Card style={styles.metricCard}>
+            <Text style={styles.metricVal}>{featuredStats.visiblePeople}</Text>
+            <Text style={styles.metricLbl}>People</Text>
+          </Card>
+          <Card style={styles.metricCard}>
+            <Text style={styles.metricVal}>{featuredStats.strongMatches}</Text>
+            <Text style={styles.metricLbl}>Strong</Text>
+          </Card>
+          <Card style={styles.metricCard}>
+            <Text style={styles.metricVal}>{featuredStats.mutualMatches}</Text>
+            <Text style={styles.metricLbl}>Mutual</Text>
+          </Card>
+          <Card style={styles.metricCard}>
+            <Text style={styles.metricVal}>{featuredStats.skills}</Text>
+            <Text style={styles.metricLbl}>Skills</Text>
+          </Card>
+        </View>
+
+        <View style={styles.resultsMeta}>
+          <Text style={styles.resultsCount}>{visibleItems} results</Text>
+          {(aiNotice || aiSearching || aiSearchQuery) && activeTab !== 'skills' && (
+            <View
+              style={[
+                styles.aiStatusBadge,
+                aiSearching
+                  ? styles.aiStatusRunning
+                  : Object.keys(aiResults).length > 0
+                    ? styles.aiStatusSuccess
+                    : styles.aiStatusNeutral,
+              ]}>
+              <Ionicons name="flash" size={12} color={aiSearching ? Brand.indigo600 : Brand.emerald600} />
+              <Text style={styles.aiStatusText}>
+                {aiSearching ? 'Smart matching running' : aiNotice || 'Regular search'}
+              </Text>
+            </View>
+          )}
+        </View>
 
         {!currentProfileCompleted ? (
           <Card style={styles.warningCard}>
@@ -445,16 +754,16 @@ export function DiscoverScreen() {
           </Card>
         ) : null}
 
-        {!searchQuery && activeTab === 'matches' && (
+        {!searchQuery && !aiSearchQuery && activeTab === 'matches' && (
           <Card style={styles.heroCard}>
             <View style={styles.heroBadge}>
-              <Ionicons name="sparkles" size={14} color={Brand.indigo600} />
-              <Text style={styles.heroBadgeText}>AI Matching Engine</Text>
+              <Ionicons name="flash" size={14} color={Brand.amber600} />
+              <Text style={styles.heroBadgeText}>Smart Matching</Text>
             </View>
             <Text style={styles.heroTitle}>
               Find your next <Text style={{ color: Brand.indigo600 }}>Skill Partner</Text>
             </Text>
-            <Text style={styles.heroSub}>Connect with mentors and learners globally.</Text>
+            <Text style={styles.heroSub}>Tap Smart Match to rank people and posts using your full profile.</Text>
           </Card>
         )}
 
@@ -478,7 +787,9 @@ export function DiscoverScreen() {
             ))
             : (activeTab === 'matches' ? filteredMatchedUsers : filteredUsers).map((user) => {
               const matchColors = getMatchColors(user.matchType);
-              const isRequested = sentRequestIds.has(user.id);
+              const contactState = contactStates[user.id];
+              const isRequested = contactState?.status === 'pending' || sentRequestIds.has(user.id);
+              const hasConversation = contactState?.status === 'conversation';
               const isSending = sendingRequestId === user.id;
               return (
                 <Card key={user.id} style={styles.userCard}>
@@ -499,7 +810,15 @@ export function DiscoverScreen() {
                   <View style={styles.userActions}>
                     <Button title="Profile" variant="outline" onPress={() => router.push(`/profile/${user.id}`)} style={{ flex: 1 }} />
                     <Button
-                      title={isRequested ? 'Requested' : isSending ? 'Sending...' : 'Connect'}
+                      title={
+                        hasConversation
+                          ? 'Open Chat'
+                          : isRequested
+                            ? 'Requested'
+                            : isSending
+                              ? 'Sending...'
+                              : 'Connect'
+                      }
                       onPress={() => handleRequest(user)}
                       disabled={isRequested || isSending}
                       style={{ flex: 1 }}
@@ -585,10 +904,56 @@ export function DiscoverScreen() {
                 </Pressable>
               ))}
             </View>
-            <Button title="Apply Filters" onPress={() => setShowFilters(false)} style={{ marginTop: 16 }} />
+            <Text style={[styles.filterLabel, { marginTop: 12 }]}>Match Type</Text>
+            <View style={styles.availGrid}>
+              {MATCH_TYPES.map((type) => (
+                <Pressable
+                  key={type}
+                  onPress={() => setSelectedMatchType(type)}
+                  style={[styles.filterChip, selectedMatchType === type && styles.filterChipOn]}>
+                  <Text style={selectedMatchType === type ? styles.filterChipTextOn : styles.filterChipText}>
+                    {type === 'all' ? 'All' : type}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <Button
+              title="Reset Filters"
+              variant="outline"
+              onPress={() => {
+                setSearchQuery('');
+                setSelectedLanguage('all');
+                setSelectedAvailability('all');
+                setSelectedMatchType('all');
+                clearAiState();
+              }}
+              style={{ marginTop: 12 }}
+            />
+            <Button title="Apply Filters" onPress={() => setShowFilters(false)} style={{ marginTop: 8 }} />
           </View>
         </View>
       </Modal>
+
+      <AiSearchConfirmModal
+        visible={showAiConfirm}
+        usage={aiUsage}
+        loading={aiSearching}
+        onCancel={() => setShowAiConfirm(false)}
+        onConfirm={runAiSearch}
+      />
+
+      <AiResultsBookModal
+        visible={showAiResults}
+        cards={aiResultCards}
+        page={aiResultPage}
+        onPageChange={setAiResultPage}
+        onClose={() => setShowAiResults(false)}
+        onPrimaryAction={(card) => {
+          setShowAiResults(false);
+          if (card.type === 'user' && card.userId) router.push(`/profile/${card.userId}`);
+          if (card.type === 'post' && card.authorId) router.push(`/profile/${card.authorId}`);
+        }}
+      />
     </View>
   );
 }
@@ -600,9 +965,37 @@ const styles = StyleSheet.create({
   errorTitle: { fontSize: 24, fontWeight: '900', marginTop: 16 },
   errorBody: { textAlign: 'center', color: Brand.slate600, marginTop: 8 },
   header: { backgroundColor: 'rgba(255,255,255,0.95)', borderBottomWidth: 1, borderBottomColor: Brand.slate200, paddingHorizontal: 16, paddingBottom: 12 },
-  searchBox: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: Brand.slate200, paddingHorizontal: 14, paddingVertical: 12 },
+  searchRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  searchBox: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: Brand.slate200, paddingHorizontal: 14, paddingVertical: 12 },
   searchInput: { flex: 1, fontWeight: '700', fontSize: 15 },
-  filterBtn: { padding: 4 },
+  smartMatchBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: Brand.indigo600,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+  },
+  smartMatchBtnDisabled: { opacity: 0.6 },
+  smartMatchText: { color: '#fff', fontWeight: '900', fontSize: 12 },
+  toolbarRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 },
+  sortChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, borderWidth: 1, borderColor: Brand.slate200, marginRight: 8, backgroundColor: '#fff' },
+  sortChipOn: { backgroundColor: '#eef2ff', borderColor: Brand.indigo600 },
+  sortChipText: { fontWeight: '700', fontSize: 12, color: Brand.slate500 },
+  sortChipTextOn: { fontWeight: '900', color: Brand.indigo600 },
+  filterBtn: { padding: 8, backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: Brand.slate200 },
+  metricsRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  metricCard: { flex: 1, alignItems: 'center', paddingVertical: 12, paddingHorizontal: 4 },
+  metricVal: { fontSize: 20, fontWeight: '900', color: Brand.slate900 },
+  metricLbl: { fontSize: 10, fontWeight: '800', color: Brand.slate500, marginTop: 2, textTransform: 'uppercase' },
+  resultsMeta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 12 },
+  resultsCount: { fontWeight: '800', color: Brand.slate500, fontSize: 13 },
+  aiStatusBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999 },
+  aiStatusRunning: { backgroundColor: '#eef2ff' },
+  aiStatusSuccess: { backgroundColor: '#d1fae5' },
+  aiStatusNeutral: { backgroundColor: Brand.slate100 },
+  aiStatusText: { fontSize: 11, fontWeight: '800', color: Brand.slate600 },
   tabsScroll: { marginTop: 12 },
   tab: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12, marginRight: 8, backgroundColor: '#fff', borderWidth: 1, borderColor: Brand.slate200 },
   tabActive: { backgroundColor: Brand.slate900, borderColor: Brand.slate900 },

@@ -14,8 +14,20 @@ export default function TabLayout() {
         headerShown: false,
         tabBarButton: HapticTab,
         tabBarStyle: {
+          height: 68,
+          paddingTop: 8,
+          paddingBottom: 10,
           borderTopColor: Brand.slate200,
-          backgroundColor: '#fff',
+          borderTopWidth: 1,
+          backgroundColor: 'rgba(255,255,255,0.96)',
+          elevation: 0,
+        },
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: '700',
+        },
+        tabBarItemStyle: {
+          paddingVertical: 2,
         },
       }}>
       <Tabs.Screen
@@ -60,7 +72,6 @@ export default function TabLayout() {
           tabBarIcon: ({ color, size }) => <Ionicons name="grid" size={size} color={color} />,
         }}
       />
-      <Tabs.Screen name="explore" options={{ href: null }} />
     </Tabs>
   );
 }

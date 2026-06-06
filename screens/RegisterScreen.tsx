@@ -2,17 +2,18 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Link, useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import {
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
+    KeyboardAvoidingView,
+    Platform,
+    Pressable,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TextInput,
+    View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BrandLogo } from '@/components/BrandLogo';
 import { Button } from '@/components/ui/Button';
 import { Brand } from '@/constants/brand';
 import { useAuth } from '@/contexts/AuthContext';
@@ -51,6 +52,7 @@ export function RegisterScreen() {
       <LinearGradient colors={['#eef2ff', '#fff', '#faf5ff']} style={StyleSheet.absoluteFill} />
       <ScrollView
         contentContainerStyle={[styles.scroll, { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 24 }]}>
+        <BrandLogo size={52} style={styles.brandLogo} />
         <Pressable onPress={() => router.replace('/(tabs)')}>
           <Text style={styles.back}>← Back to Home</Text>
         </Pressable>
@@ -101,6 +103,7 @@ export function RegisterScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   scroll: { paddingHorizontal: 24 },
+  brandLogo: { marginBottom: 10 },
   back: { color: Brand.indigo600, fontWeight: '800', marginBottom: 24 },
   title: { fontSize: 32, fontWeight: '900', color: Brand.slate900 },
   sub: { color: Brand.slate600, marginTop: 8, marginBottom: 24, fontSize: 16 },

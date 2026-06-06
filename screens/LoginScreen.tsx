@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BrandLogo } from '@/components/BrandLogo';
 import { Button } from '@/components/ui/Button';
 import { Brand } from '@/constants/brand';
 import { useAuth } from '@/contexts/AuthContext';
@@ -50,6 +51,7 @@ export function LoginScreen() {
       <LinearGradient colors={['#eef2ff', '#fff', '#faf5ff']} style={StyleSheet.absoluteFill} />
       <ScrollView
         contentContainerStyle={[styles.scroll, { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 24 }]}>
+        <BrandLogo size={52} style={styles.brandLogo} />
         <Pressable onPress={() => router.replace('/(tabs)')}>
           <Text style={styles.back}>← Back to Home</Text>
         </Pressable>
@@ -69,7 +71,14 @@ export function LoginScreen() {
           style={styles.input}
         />
 
-        <Text style={styles.label}>Password</Text>
+        <View style={styles.passwordLabelRow}>
+          <Text style={styles.label}>Password</Text>
+          <Link href="/(auth)/forgot-password" asChild>
+            <Pressable>
+              <Text style={styles.forgotLink}>Forgot password?</Text>
+            </Pressable>
+          </Link>
+        </View>
         <View style={styles.passwordRow}>
           <TextInput
             value={password}
@@ -101,11 +110,14 @@ export function LoginScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   scroll: { paddingHorizontal: 24 },
+  brandLogo: { marginBottom: 10 },
   back: { color: Brand.indigo600, fontWeight: '800', marginBottom: 24 },
   title: { fontSize: 32, fontWeight: '900', color: Brand.slate900 },
   sub: { color: Brand.slate600, marginTop: 8, marginBottom: 24, fontSize: 16 },
   error: { color: Brand.rose600, marginBottom: 12, fontWeight: '600' },
   label: { fontWeight: '800', color: Brand.slate700, marginBottom: 6, marginTop: 8 },
+  passwordLabelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 },
+  forgotLink: { color: Brand.indigo600, fontWeight: '700', fontSize: 13 },
   input: {
     borderWidth: 2,
     borderColor: Brand.slate200,

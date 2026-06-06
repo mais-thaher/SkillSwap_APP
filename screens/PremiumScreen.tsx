@@ -29,7 +29,7 @@ const BENEFITS = [
   {
     title: 'AI-assisted smart matching',
     desc: 'A stronger matching layer that analyzes profiles, skills, goals, and signals to suggest more objective matches.',
-    icon: 'brain-outline' as const,
+    icon: 'bulb-outline' as const,
   },
   {
     title: 'More personalized controls',
@@ -179,7 +179,7 @@ export function PremiumScreen() {
     <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}>
       <LinearGradient colors={['#0f172a', '#020617']} style={styles.hero}>
         <View style={styles.badge}>
-          <Ionicons name={"crown" as any} size={16} color="#fbbf24" style={{ marginRight: 6 }} />
+          <Ionicons name="diamond-outline" size={16} color="#fbbf24" style={{ marginRight: 6 }} />
           <Text style={styles.badgeText}>SKILLSWAP PREMIUM</Text>
         </View>
 
@@ -195,7 +195,7 @@ export function PremiumScreen() {
               <Text style={styles.statusTitle}>{status?.label}</Text>
             </View>
             <View style={styles.crownIconBg}>
-              <Ionicons name={"crown" as any} size={28} color="#0f172a" />
+              <Ionicons name="diamond" size={28} color="#0f172a" />
             </View>
           </View>
 

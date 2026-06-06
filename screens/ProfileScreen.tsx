@@ -18,10 +18,12 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { EditProfileModal } from '@/components/profile/EditProfileModal';
+import { ShareProfileModal } from '@/components/profile/ShareProfileModal';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Brand } from '@/constants/brand';
-import { messagesAPI } from '@/services/api/messages';
+import { messagesAPI, type ContactState } from '@/services/api/messages';
 import { getOrCreateSkillByName, searchStackOverflowTags, type StackOverflowTag } from '@/services/api/stackExchange';
 import { supabase } from '@/services/supabase/client';
 
@@ -78,6 +80,9 @@ export function ProfileScreen() {
   const [stackOverflowResults, setStackOverflowResults] = useState<StackOverflowTag[]>([]);
   const [searchingTags, setSearchingTags] = useState(false);
   const [addingSkill, setAddingSkill] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [contactState, setContactState] = useState<ContactState>({ status: 'none' });
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const profileId = routeId || currentUserId;
@@ -190,6 +195,17 @@ export function ProfileScreen() {
         given: completed.filter((e: { giver_id: string }) => e.giver_id === targetId).length,
         received: completed.filter((e: { receiver_id: string }) => e.receiver_id === targetId).length,
       });
+
+      if (uid && targetId && uid !== targetId) {
+        try {
+          const state = await messagesAPI.getContactStateWithUser(uid, targetId);
+          setContactState(state);
+        } catch {
+          setContactState({ status: 'none' });
+        }
+      } else {
+        setContactState({ status: 'none' });
+      }
     } finally {
       setLoading(false);
     }
@@ -310,6 +326,16 @@ export function ProfileScreen() {
 
   const handleContactUser = async () => {
     if (!currentUserId || !profile || isOwnProfile) return;
+
+    if (contactState.status === 'conversation' && contactState.conversationId) {
+      router.push(`/(tabs)/messages?conversation=${contactState.conversationId}`);
+      return;
+    }
+    if (contactState.status === 'pending') {
+      setContactMessage('You already have a pending request with this user.');
+      return;
+    }
+
     try {
       setContactLoading(true);
       setContactMessage('');
@@ -322,10 +348,22 @@ export function ProfileScreen() {
         message: 'Hi, I would like to start a conversation about exchanging skills.',
         status: 'pending',
       });
+      setContactState({ status: 'pending' });
       setContactMessage(`Request sent to ${profile.full_name || 'this user'}.`);
     } catch (err) {
       const message = err instanceof Error ? err.message : '';
-      if (message === 'MESSAGING_NOT_ALLOWED') {
+      if (message === 'CONVERSATION_ALREADY_EXISTS') {
+        const conversationId = (err as Error & { conversationId?: string }).conversationId;
+        if (conversationId) {
+          setContactState({ status: 'conversation', conversationId });
+          router.push(`/(tabs)/messages?conversation=${conversationId}`);
+          return;
+        }
+      } else if (message === 'REQUEST_ALREADY_EXISTS') {
+        setContactState({ status: 'pending' });
+        setContactMessage('You already have a pending request with this user.');
+        return;
+      } else if (message === 'MESSAGING_NOT_ALLOWED') {
         setContactMessage('This user is not accepting message requests right now.');
       } else if (message === 'MESSAGING_MATCH_REQUIRED') {
         setContactMessage('This user only accepts messages from matched users with shared skills.');
@@ -388,6 +426,14 @@ export function ProfileScreen() {
           </LinearGradient>
         )}
         <Text style={styles.headline}>{profile.headline || 'Skill exchange member'}</Text>
+
+        {isOwnProfile && (
+          <View style={styles.profileActions}>
+            <Button title="Edit Profile" variant="outline" size="sm" onPress={() => setShowEditModal(true)} style={{ flex: 1 }} />
+            <Button title="Share" size="sm" onPress={() => setShowShareModal(true)} style={{ flex: 1 }} />
+          </View>
+        )}
+
         {canShowLocation && profile.location ? (
           <View style={styles.metaRow}>
             <Ionicons name="location-outline" size={16} color={Brand.slate500} />
@@ -398,9 +444,18 @@ export function ProfileScreen() {
         {!isOwnProfile && currentUserId ? (
           <View style={styles.contactRow}>
             <Button
-              title={contactLoading ? 'Sending...' : 'Contact'}
+              title={
+                contactLoading
+                  ? 'Sending...'
+                  : contactState.status === 'conversation'
+                    ? 'Open Chat'
+                    : contactState.status === 'pending'
+                      ? 'Requested'
+                      : 'Contact'
+              }
               onPress={handleContactUser}
               loading={contactLoading}
+              disabled={contactState.status === 'pending'}
               style={{ minWidth: 150 }}
             />
           </View>
@@ -448,7 +503,7 @@ export function ProfileScreen() {
               title="Edit Profile"
               variant="outline"
               size="sm"
-              onPress={() => router.push('/settings')}
+              onPress={() => setShowEditModal(true)}
               style={{ marginTop: 12, alignSelf: 'flex-start' }}
             />
           </Card>
@@ -603,6 +658,22 @@ export function ProfileScreen() {
         )}
       </View>
 
+      {isOwnProfile && (
+        <EditProfileModal
+          visible={showEditModal}
+          profile={profile}
+          onClose={() => setShowEditModal(false)}
+          onSaved={loadProfile}
+        />
+      )}
+
+      <ShareProfileModal
+        visible={showShareModal}
+        profile={profile}
+        isOwnProfile={isOwnProfile}
+        onClose={() => setShowShareModal(false)}
+      />
+
       {/* Add Skill Modal */}
       <Modal visible={showAddSkillModal} transparent animationType="slide">
         <View style={styles.modalOverlay}>
@@ -713,6 +784,7 @@ const styles = StyleSheet.create({
   premiumBadge: { alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 999, marginTop: 8 },
   premiumText: { color: '#fff', fontWeight: '900', fontSize: 12 },
   headline: { color: Brand.slate600, fontWeight: '600', marginTop: 8, fontSize: 15 },
+  profileActions: { flexDirection: 'row', gap: 10, marginTop: 14 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
   meta: { color: Brand.slate500 },
   contactRow: { marginTop: 12, alignItems: 'flex-start' },

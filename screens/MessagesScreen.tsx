@@ -13,7 +13,7 @@ import {
   View,
   Linking,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -36,6 +36,7 @@ const formatDateTime = (dateString: string) =>
 
 export function MessagesScreen() {
   const router = useRouter();
+  const { conversation: conversationParam } = useLocalSearchParams<{ conversation?: string }>();
   const insets = useSafeAreaInsets();
   const [currentUserId, setCurrentUserId] = useState('');
   const [conversations, setConversations] = useState<ConversationRecord[]>([]);
@@ -90,11 +91,15 @@ export function MessagesScreen() {
       setConversations(convs);
       setIncomingRequests(incoming);
       setOutgoingRequests(outgoing);
-      if (convs.length > 0 && !activeConversationId) setActiveConversationId(convs[0].id);
+      if (conversationParam && convs.some((c) => c.id === conversationParam)) {
+        setActiveConversationId(conversationParam);
+      } else if (convs.length > 0 && !activeConversationId) {
+        setActiveConversationId(convs[0].id);
+      }
     } finally {
       setLoading(false);
     }
-  }, [activeConversationId]);
+  }, [activeConversationId, conversationParam]);
 
   const loadMessages = useCallback(async (conversationId: string) => {
     if (!conversationId) return;

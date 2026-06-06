@@ -73,6 +73,233 @@ export type ParticipantRecord = {
   created_at?: string | null;
 };
 
+export type ContactState =
+  | { status: 'none'; conversationId?: null; requestId?: null }
+  | { status: 'pending'; conversationId?: null; requestId?: string | null }
+  | { status: 'conversation'; conversationId: string; requestId?: null };
+
+type MessagingPrivacyRules = {
+  allow_messages: boolean;
+  messages_after_acceptance_only: boolean;
+  block_non_matches_messages: boolean;
+  verified_only_messages: boolean;
+  min_rating: number;
+  min_completed_sessions: number;
+};
+
+const defaultMessagingRules: MessagingPrivacyRules = {
+  allow_messages: true,
+  messages_after_acceptance_only: false,
+  block_non_matches_messages: false,
+  verified_only_messages: false,
+  min_rating: 0,
+  min_completed_sessions: 0,
+};
+
+const getMessagingRules = async (userId: string): Promise<MessagingPrivacyRules> => {
+  const { data, error } = await db
+    .from('messaging_privacy_rules')
+    .select(
+      'allow_messages, messages_after_acceptance_only, block_non_matches_messages, verified_only_messages, min_rating, min_completed_sessions'
+    )
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (error) {
+    if (isMessagingSchemaMissing(error) || isMessagingTablePermissionDenied(error)) {
+      return defaultMessagingRules;
+    }
+    throw error;
+  }
+
+  return {
+    ...defaultMessagingRules,
+    ...(data ?? {}),
+    min_rating: Number(data?.min_rating ?? 0),
+    min_completed_sessions: Number(data?.min_completed_sessions ?? 0),
+  };
+};
+
+const usersHaveSharedSkill = async (senderId: string, receiverId: string) => {
+  const { data, error } = await db
+    .from('user_skills')
+    .select('user_id, skill_id')
+    .in('user_id', [senderId, receiverId])
+    .eq('is_active', true)
+    .eq('visibility', 'public');
+
+  if (error) throw error;
+
+  const senderSkills = new Set(
+    (data ?? [])
+      .filter((row: any) => row.user_id === senderId)
+      .map((row: any) => row.skill_id)
+      .filter(Boolean)
+  );
+
+  return (data ?? []).some(
+    (row: any) => row.user_id === receiverId && senderSkills.has(row.skill_id)
+  );
+};
+
+const usersHaveAcceptedContact = async (senderId: string, receiverId: string) => {
+  const { data, error } = await db
+    .from('requests')
+    .select('id')
+    .eq('status', 'accepted')
+    .or(
+      `and(sender_id.eq.${senderId},receiver_id.eq.${receiverId}),and(sender_id.eq.${receiverId},receiver_id.eq.${senderId})`
+    )
+    .limit(1);
+
+  if (error) {
+    if (isMessagingSchemaMissing(error) || isMessagingTablePermissionDenied(error)) {
+      return false;
+    }
+    throw error;
+  }
+
+  return Boolean(data?.length);
+};
+
+const getExistingRequestBetweenUsers = async (senderId: string, receiverId: string) => {
+  const { data, error } = await db
+    .from('requests')
+    .select('id, status')
+    .in('status', ['pending', 'accepted'])
+    .or(
+      `and(sender_id.eq.${senderId},receiver_id.eq.${receiverId}),and(sender_id.eq.${receiverId},receiver_id.eq.${senderId})`
+    )
+    .limit(1);
+
+  if (error) {
+    if (isMessagingSchemaMissing(error) || isMessagingTablePermissionDenied(error)) {
+      return null;
+    }
+    throw error;
+  }
+
+  return data?.[0] ?? null;
+};
+
+const getActiveConversationBetweenUsers = async (senderId: string, receiverId: string) => {
+  const { data: senderParticipants, error: senderParticipantsError } = await db
+    .from('conversation_participants')
+    .select('conversation_id')
+    .eq('user_id', senderId);
+
+  if (senderParticipantsError) {
+    if (
+      isMessagingSchemaMissing(senderParticipantsError) ||
+      isMessagingTablePermissionDenied(senderParticipantsError)
+    ) {
+      return null;
+    }
+    throw senderParticipantsError;
+  }
+
+  const senderConversationIds = (senderParticipants ?? [])
+    .map((row: { conversation_id?: string | null }) => row.conversation_id)
+    .filter((id: string | null | undefined): id is string => Boolean(id));
+
+  if (senderConversationIds.length === 0) return null;
+
+  const { data: receiverParticipants, error: receiverParticipantsError } = await db
+    .from('conversation_participants')
+    .select('conversation_id')
+    .eq('user_id', receiverId)
+    .in('conversation_id', senderConversationIds);
+
+  if (receiverParticipantsError) {
+    if (
+      isMessagingSchemaMissing(receiverParticipantsError) ||
+      isMessagingTablePermissionDenied(receiverParticipantsError)
+    ) {
+      return null;
+    }
+    throw receiverParticipantsError;
+  }
+
+  const sharedConversationIds = (receiverParticipants ?? [])
+    .map((row: { conversation_id?: string | null }) => row.conversation_id)
+    .filter((id: string | null | undefined): id is string => Boolean(id));
+
+  if (sharedConversationIds.length === 0) return null;
+
+  const { data: conversations, error: conversationsError } = await db
+    .from('conversations')
+    .select('id, status')
+    .in('id', sharedConversationIds)
+    .limit(1);
+
+  if (conversationsError) {
+    if (isMessagingSchemaMissing(conversationsError) || isMessagingTablePermissionDenied(conversationsError)) {
+      return { id: sharedConversationIds[0], status: 'active' };
+    }
+    throw conversationsError;
+  }
+
+  return (
+    (conversations ?? []).find(
+      (conversation: { status?: string | null }) =>
+        !['deleted', 'archived', 'closed'].includes(String(conversation.status ?? 'active'))
+    ) ?? null
+  );
+};
+
+const getUserAverageRating = async (userId: string) => {
+  const ratings: number[] = [];
+  const [{ data: meetingReviews }, { data: legacyReviews }] = await Promise.all([
+    db.from('meeting_reviews').select('rating').eq('reviewed_user_id', userId),
+    db.from('reviews').select('rating').eq('reviewed_user_id', userId),
+  ]);
+
+  (meetingReviews ?? []).forEach((review: any) => {
+    const rating = Number(review.rating);
+    if (!Number.isNaN(rating)) ratings.push(rating);
+  });
+  (legacyReviews ?? []).forEach((review: any) => {
+    const rating = Number(review.rating);
+    if (!Number.isNaN(rating)) ratings.push(rating);
+  });
+
+  if (ratings.length === 0) return 0;
+  return ratings.reduce((sum, rating) => sum + rating, 0) / ratings.length;
+};
+
+const getCompletedSessionCount = async (userId: string) => {
+  const { data: participantRows, error: participantError } = await db
+    .from('meeting_participants')
+    .select('meeting_id')
+    .eq('user_id', userId);
+
+  if (participantError) {
+    if (isMessagingSchemaMissing(participantError) || isMessagingTablePermissionDenied(participantError)) {
+      return 0;
+    }
+    throw participantError;
+  }
+
+  const meetingIds = Array.from(
+    new Set((participantRows ?? []).map((row: any) => row.meeting_id).filter(Boolean))
+  );
+  if (meetingIds.length === 0) return 0;
+
+  const { data: meetings, error: meetingsError } = await db
+    .from('meetings')
+    .select('id, status, end_at')
+    .in('id', meetingIds);
+
+  if (meetingsError) throw meetingsError;
+
+  const now = Date.now();
+  return (meetings ?? []).filter((meeting: any) => {
+    if (meeting.status === 'cancelled') return false;
+    if (meeting.status === 'completed') return true;
+    return meeting.end_at ? new Date(meeting.end_at).getTime() < now : false;
+  }).length;
+};
+
 export const messagesAPI = {
   getCurrentUser: async () => {
     const { getAuthUser } = await import('@/lib/auth');
@@ -129,6 +356,27 @@ export const messagesAPI = {
       .maybeSingle();
     if (error) throw error;
     return data?.full_name || 'SkillSwap Member';
+  },
+
+  getContactStateWithUser: async (
+    senderId: string,
+    receiverId: string
+  ): Promise<ContactState> => {
+    if (!senderId || !receiverId || senderId === receiverId) {
+      return { status: 'none' };
+    }
+
+    const activeConversation = await getActiveConversationBetweenUsers(senderId, receiverId);
+    if (activeConversation?.id) {
+      return { status: 'conversation', conversationId: activeConversation.id };
+    }
+
+    const existingRequest = await getExistingRequestBetweenUsers(senderId, receiverId);
+    if (existingRequest?.status === 'pending') {
+      return { status: 'pending', requestId: existingRequest.id };
+    }
+
+    return { status: 'none' };
   },
 
   getConversationsForUser: async (userId: string): Promise<ConversationRecord[]> => {
@@ -214,6 +462,48 @@ export const messagesAPI = {
     status?: 'pending' | 'accepted' | 'rejected';
   }) => {
     await messagesAPI.assertCurrentUserCanInteract();
+
+    if (payload.sender_id && payload.receiver_id && payload.sender_id !== payload.receiver_id) {
+      const [existingRequest, activeConversation] = await Promise.all([
+        getExistingRequestBetweenUsers(payload.sender_id, payload.receiver_id),
+        getActiveConversationBetweenUsers(payload.sender_id, payload.receiver_id),
+      ]);
+
+      if (activeConversation) {
+        const error = new Error('CONVERSATION_ALREADY_EXISTS') as Error & { conversationId?: string };
+        error.conversationId = activeConversation.id;
+        throw error;
+      }
+
+      if (existingRequest) {
+        throw new Error('REQUEST_ALREADY_EXISTS');
+      }
+
+      const rules = await getMessagingRules(payload.receiver_id);
+      if (!rules.allow_messages) throw new Error('MESSAGING_NOT_ALLOWED');
+
+      if (rules.block_non_matches_messages) {
+        const [hasAcceptedContact, hasSharedSkill] = await Promise.all([
+          usersHaveAcceptedContact(payload.sender_id, payload.receiver_id),
+          usersHaveSharedSkill(payload.sender_id, payload.receiver_id),
+        ]);
+        if (!hasAcceptedContact && !hasSharedSkill) {
+          throw new Error('MESSAGING_MATCH_REQUIRED');
+        }
+      }
+
+      if (rules.min_rating > 0) {
+        const senderRating = await getUserAverageRating(payload.sender_id);
+        if (senderRating < rules.min_rating) throw new Error('MESSAGING_MIN_RATING_REQUIRED');
+      }
+
+      if (rules.min_completed_sessions > 0) {
+        const completedSessions = await getCompletedSessionCount(payload.sender_id);
+        if (completedSessions < rules.min_completed_sessions) {
+          throw new Error('MESSAGING_MIN_SESSIONS_REQUIRED');
+        }
+      }
+    }
 
     const { data, error } = await db.from('requests').insert([payload]).select();
     if (error) {

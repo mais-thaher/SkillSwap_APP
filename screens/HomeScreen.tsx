@@ -1,10 +1,11 @@
+import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BrandLogo } from '@/components/BrandLogo';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Brand } from '@/constants/brand';
@@ -55,10 +56,7 @@ export function HomeScreen() {
       contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
       showsVerticalScrollIndicator={false}>
       <LinearGradient colors={['#eef2ff', Brand.pageBg, '#f0f9ff']} style={[styles.hero, { paddingTop: insets.top + 16 }]}>
-        <View style={styles.badge}>
-          <Ionicons name="sparkles" size={16} color={Brand.indigo600} />
-          <Text style={styles.badgeText}>Join the world's most active skill exchange network</Text>
-        </View>
+        <BrandLogo size={54} style={styles.brandLogo} />
         <Text style={styles.heroTitle}>Knowledge is better</Text>
         <Text style={styles.heroGradient}>When Shared.</Text>
         <Text style={styles.heroSub}>
@@ -142,20 +140,7 @@ export function HomeScreen() {
 const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: Brand.pageBg },
   hero: { paddingHorizontal: 20, paddingBottom: 32 },
-  badge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    alignSelf: 'center',
-    backgroundColor: 'rgba(255,255,255,0.9)',
-    borderRadius: 999,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderWidth: 1,
-    borderColor: '#e0e7ff',
-    marginBottom: 20,
-  },
-  badgeText: { fontSize: 12, fontWeight: '800', color: Brand.indigo600, flexShrink: 1 },
+  brandLogo: { alignSelf: 'center', marginBottom: 18 },
   heroTitle: { fontSize: 36, fontWeight: '900', color: Brand.slate950, textAlign: 'center' },
   heroGradient: { fontSize: 36, fontWeight: '900', color: Brand.indigo600, textAlign: 'center', marginTop: 4 },
   heroSub: { fontSize: 16, color: Brand.slate600, textAlign: 'center', marginTop: 16, lineHeight: 24, fontWeight: '500' },

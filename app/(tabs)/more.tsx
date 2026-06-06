@@ -11,7 +11,7 @@ import { getAuthUser } from '@/lib/auth';
 import { getSupabaseClient } from '@/services/supabase/client';
 
 type Link = {
-  href: '/settings' | '/notifications' | '/sessions' | '/community/create' | '/community/liked' | '/community/saved' | '/admin' | '/premium' | '/(auth)/login' | '/(auth)/register';
+  href: '/settings' | '/notifications' | '/sessions' | '/community/create' | '/community/liked' | '/community/saved' | '/admin' | '/premium' | '/help' | '/(auth)/login' | '/(auth)/register';
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
   sub: string;
@@ -26,6 +26,7 @@ const BASE_LINKS: Link[] = [
   { href: '/community/create', icon: 'create-outline', label: 'My Posts', sub: 'Manage your community posts' },
   { href: '/community/liked', icon: 'heart-outline', label: 'Liked Posts', sub: 'Posts you appreciated' },
   { href: '/community/saved', icon: 'bookmark-outline', label: 'Saved Posts', sub: 'Bookmarked for later' },
+  { href: '/help', icon: 'help-circle-outline', label: 'Help & Support', sub: 'FAQ and contact support' },
   { href: '/admin', icon: 'shield-outline', label: 'Admin Dashboard', sub: 'Users, posts, platform control', adminOnly: true },
 ];
 
