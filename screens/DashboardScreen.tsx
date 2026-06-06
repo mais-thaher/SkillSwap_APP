@@ -1,37 +1,37 @@
+import { searchStackOverflowTags, type StackOverflowTag } from '@/services/api/stackExchange';
+import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  Modal,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
+    ActivityIndicator,
+    Alert,
+    Modal,
+    Pressable,
+    RefreshControl,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TextInput,
+    View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import * as Clipboard from 'expo-clipboard';
-import { searchStackOverflowTags, type StackOverflowTag } from '@/services/api/stackExchange';
 
 import { CommunityPostCard } from '@/components/community/CommunityPostCard';
+import { OnboardingModal } from '@/components/profile/OnboardingModal';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Brand } from '@/constants/brand';
-import { getInitials } from '@/lib/postUtils';
-import {
-  createCommunityPost,
-  toggleCommunityPostBookmark,
-  toggleCommunityPostLike,
-  type CommunityPostType,
-} from '@/services/api/communityPosts';
-import { OnboardingModal } from '@/components/profile/OnboardingModal';
+import { BRAND_ASSETS } from '@/constants/brandAssets';
 import { getAuthUser } from '@/lib/auth';
+import {
+    createCommunityPost,
+    toggleCommunityPostBookmark,
+    toggleCommunityPostLike,
+    type CommunityPostType,
+} from '@/services/api/communityPosts';
 import { messagesAPI } from '@/services/api/messages';
 import { supabase } from '@/services/supabase/client';
 
@@ -259,7 +259,7 @@ export function DashboardScreen() {
               <Image source={{ uri: currentUserData.avatar_url }} style={styles.teaserAvatar} />
             ) : (
               <View style={styles.teaserAvatarFb}>
-                <Text style={styles.teaserAvatarText}>{currentUserData?.full_name ? getInitials(currentUserData.full_name) : '✨'}</Text>
+                <Image source={BRAND_ASSETS.iconSquare} style={styles.teaserAvatarLogo} />
               </View>
             )}
             <Text style={styles.teaserText}>What's on your mind? Share a skill...</Text>
@@ -468,7 +468,7 @@ const styles = StyleSheet.create({
   composerTeaser: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: 'rgba(255,255,255,0.8)', borderRadius: 28, padding: 12, marginBottom: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.6)' },
   teaserAvatar: { width: 44, height: 44, borderRadius: 22 },
   teaserAvatarFb: { width: 44, height: 44, borderRadius: 22, backgroundColor: Brand.indigo600, alignItems: 'center', justifyContent: 'center' },
-  teaserAvatarText: { color: '#fff', fontWeight: '800' },
+  teaserAvatarLogo: { width: 30, height: 30, borderRadius: 15 },
   teaserText: { flex: 1, color: Brand.slate500, fontWeight: '600' },
   composerCard: { padding: 0, overflow: 'hidden', marginBottom: 16 },
   composerHeader: { flexDirection: 'row', justifyContent: 'space-between', padding: 16, alignItems: 'flex-start' },

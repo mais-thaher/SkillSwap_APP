@@ -3,16 +3,16 @@ import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  Modal,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
+    ActivityIndicator,
+    Alert,
+    Modal,
+    Pressable,
+    RefreshControl,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TextInput,
+    View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -21,29 +21,30 @@ import { AiSearchConfirmModal } from '@/components/discover/AiSearchConfirmModal
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Brand } from '@/constants/brand';
+import { BRAND_ASSETS } from '@/constants/brandAssets';
 import {
-  applyAiPostSearchResult,
-  applyAiSearchResult,
-  buildAiProfileIntent,
-  buildAiResultCards,
-  getAiSearchErrorMessage,
-  toAiDiscoverCandidate,
-  toAiDiscoverPostCandidate,
-  type AiResultCard,
+    applyAiPostSearchResult,
+    applyAiSearchResult,
+    buildAiProfileIntent,
+    buildAiResultCards,
+    getAiSearchErrorMessage,
+    toAiDiscoverCandidate,
+    toAiDiscoverPostCandidate,
+    type AiResultCard,
 } from '@/lib/discoverAiUtils';
 import {
-  buildSkillCards,
-  calculateMatch,
-  formatAvailability,
-  getMatchColors,
-  getRank,
-  getSkillNames,
-  type MatchType,
+    buildSkillCards,
+    calculateMatch,
+    formatAvailability,
+    getMatchColors,
+    getRank,
+    getSkillNames,
+    type MatchType,
 } from '@/lib/discoverUtils';
 import {
-  aiDiscoverAPI,
-  type AiDiscoverCurrentUser,
-  type AiDiscoverResult,
+    aiDiscoverAPI,
+    type AiDiscoverCurrentUser,
+    type AiDiscoverResult,
 } from '@/services/api/aiDiscover';
 import { isMessagingSchemaMissing, messagesAPI, type ContactState } from '@/services/api/messages';
 import { supabase } from '@/services/supabase/client';
@@ -303,9 +304,7 @@ export function DiscoverScreen() {
           return {
             id: profile.id,
             name: profile.full_name || 'SkillSwap User',
-            avatar:
-              profile.avatar_url ||
-              `https://ui-avatars.com/api/?name=${encodeURIComponent(profile.full_name || 'User')}&background=7c3aed&color=fff`,
+            avatar: profile.avatar_url || '',
             headline: profile.headline || 'Remote skill exchange member',
             bio: profile.bio || 'This user has not added a short bio yet.',
             languages: profile.languages ?? [],
@@ -794,7 +793,7 @@ export function DiscoverScreen() {
               return (
                 <Card key={user.id} style={styles.userCard}>
                   <View style={styles.userTop}>
-                    <Image source={{ uri: user.avatar }} style={styles.userAvatar} />
+                    <Image source={user.avatar ? { uri: user.avatar } : BRAND_ASSETS.iconSquare} style={styles.userAvatar} />
                     <View style={[styles.matchBadge, { backgroundColor: matchColors.bg }]}>
                       <Text style={[styles.matchBadgeText, { color: matchColors.text }]}>{user.matchType}</Text>
                     </View>
@@ -837,7 +836,7 @@ export function DiscoverScreen() {
                 <Card key={post.id} style={styles.postCard}>
                   <View style={styles.postHeader}>
                     <View style={styles.postAuthorWrap}>
-                      <Image source={{ uri: post.authorAvatar }} style={styles.postAuthorAvatar} />
+                      <Image source={post.authorAvatar ? { uri: post.authorAvatar } : BRAND_ASSETS.iconSquare} style={styles.postAuthorAvatar} />
                       <View>
                         <Text style={styles.postAuthor}>{post.authorName}</Text>
                         <Text style={styles.postTime}>{new Date(post.createdAt).toLocaleDateString()}</Text>
@@ -1103,9 +1102,7 @@ const buildDiscoverPost = (
     id: post.id,
     authorId: post.author_id,
     authorName: post.author?.full_name || 'SkillSwap Member',
-    authorAvatar:
-      post.author?.avatar_url ||
-      `https://ui-avatars.com/api/?name=${encodeURIComponent(post.author?.full_name || 'User')}&background=4f46e5&color=fff`,
+    authorAvatar: post.author?.avatar_url || '',
     content: post.content,
     postType: post.post_type,
     skillTags: tags,

@@ -1,29 +1,31 @@
+import { Ionicons } from '@expo/vector-icons';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  FlatList,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-  Linking,
+    ActivityIndicator,
+    Alert,
+    FlatList,
+    KeyboardAvoidingView,
+    Linking,
+    Modal,
+    Platform,
+    Pressable,
+    StyleSheet,
+    Text,
+    TextInput,
+    View,
 } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Brand } from '@/constants/brand';
+import { BRAND_ASSETS } from '@/constants/brandAssets';
 import { cancelMeeting, createMeeting, loadConversationMeetings } from '@/lib/meetings';
 import { messagesAPI, type ConversationRecord, type MessageRecord, type RequestRecord } from '@/services/api/messages';
-import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { getSupabaseClient } from '@/services/supabase/client';
+import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
+import { Image } from 'expo-image';
 
 const formatDateTime = (dateString: string) =>
   new Date(dateString).toLocaleString('en-US', {
@@ -251,7 +253,7 @@ export function MessagesScreen() {
                 onPress={() => setActiveConversationId(item.id)}
                 style={[styles.convItem, activeConversationId === item.id && styles.convItemActive]}>
                 <View style={styles.convAvatar}>
-                  <Text style={styles.convAvatarText}>{(item.name || 'C')[0]}</Text>
+                  <Image source={BRAND_ASSETS.iconSquare} style={styles.convAvatarLogo} />
                 </View>
                 <View style={styles.convText}>
                   <Text style={styles.convName} numberOfLines={1}>{item.name || 'Conversation'}</Text>
@@ -475,7 +477,7 @@ const styles = StyleSheet.create({
   convItem: { flexDirection: 'row', alignItems: 'center', padding: 12, gap: 10 },
   convItemActive: { backgroundColor: '#eef2ff' },
   convAvatar: { width: 44, height: 44, borderRadius: 14, backgroundColor: Brand.indigo600, alignItems: 'center', justifyContent: 'center' },
-  convAvatarText: { color: '#fff', fontWeight: '900' },
+  convAvatarLogo: { width: 30, height: 30, borderRadius: 15 },
   convText: { flex: 1 },
   convName: { fontWeight: '800' },
   convPreview: { fontSize: 12, color: Brand.slate500, marginTop: 2 },

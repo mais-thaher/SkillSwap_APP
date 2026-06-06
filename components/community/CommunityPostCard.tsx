@@ -1,11 +1,12 @@
+import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 
 import { Card } from '@/components/ui/Card';
 import { Brand } from '@/constants/brand';
-import { formatPostTime, getInitials, getPostTypeLabel, getPostTypeStyle } from '@/lib/postUtils';
+import { BRAND_ASSETS } from '@/constants/brandAssets';
+import { formatPostTime, getPostTypeLabel, getPostTypeStyle } from '@/lib/postUtils';
 import type { CommunityPostRecord } from '@/services/api/communityPosts';
 
 type Props = {
@@ -44,7 +45,7 @@ export function CommunityPostCard({
           <Image source={{ uri: post.author.avatar_url }} style={styles.avatar} />
         ) : (
           <View style={styles.avatarFallback}>
-            <Text style={styles.avatarText}>{getInitials(displayName)}</Text>
+            <Image source={BRAND_ASSETS.iconSquare} style={styles.avatarLogo} contentFit="cover" />
           </View>
         )}
         <View style={styles.headerText}>
@@ -109,11 +110,13 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: Brand.indigo600,
+    backgroundColor: Brand.white,
+    borderWidth: 1,
+    borderColor: Brand.slate200,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: { color: '#fff', fontWeight: '800' },
+  avatarLogo: { width: 36, height: 36, borderRadius: 18 },
   headerText: { flex: 1 },
   name: { fontWeight: '800', fontSize: 16, color: Brand.slate900 },
   time: { fontSize: 12, color: Brand.slate500, marginTop: 2 },

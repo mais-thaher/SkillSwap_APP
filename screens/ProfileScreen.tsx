@@ -23,6 +23,7 @@ import { ShareProfileModal } from '@/components/profile/ShareProfileModal';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Brand } from '@/constants/brand';
+import { BRAND_ASSETS } from '@/constants/brandAssets';
 import { messagesAPI, type ContactState } from '@/services/api/messages';
 import { getOrCreateSkillByName, searchStackOverflowTags, type StackOverflowTag } from '@/services/api/stackExchange';
 import { supabase } from '@/services/supabase/client';
@@ -38,8 +39,6 @@ type PrivacySettings = {
   show_exchange_history: boolean;
   show_learning_skills: boolean;
 };
-
-const FALLBACK_COVER = 'https://images.unsplash.com/photo-1519681393784-d120267933ba?w=1200&h=400&fit=crop';
 
 const SKILL_LEVELS = ['beginner', 'intermediate', 'advanced', 'expert'] as const;
 
@@ -268,9 +267,7 @@ export function ProfileScreen() {
     return Math.round((done / completionItems.length) * 100);
   }, [completionItems]);
 
-  const avatarUrl =
-    profile?.avatar_url ||
-    `https://ui-avatars.com/api/?name=${encodeURIComponent(profile?.full_name || 'User')}&background=4f46e5&color=fff`;
+  const avatarSource = profile?.avatar_url ? { uri: profile.avatar_url } : BRAND_ASSETS.iconSquare;
 
   // Add skill from StackOverflow tag
   const handleAddSkill = async (tagName: string) => {
@@ -401,11 +398,11 @@ export function ProfileScreen() {
       style={styles.root}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={loadProfile} />}
       contentContainerStyle={{ paddingBottom: insets.bottom + 100 }}>
-      <Image source={{ uri: profile.cover_url || FALLBACK_COVER }} style={styles.cover} contentFit="cover" />
+      <Image source={profile.cover_url ? { uri: profile.cover_url } : BRAND_ASSETS.logoWide} style={styles.cover} contentFit="cover" />
       <LinearGradient colors={['rgba(0,0,0,0.65)', 'transparent']} style={styles.coverOverlay} />
 
       <View style={styles.body}>
-        <Image source={{ uri: avatarUrl }} style={styles.avatar} />
+        <Image source={avatarSource} style={styles.avatar} />
         <View style={styles.nameRow}>
           <Text style={styles.name}>{profile.full_name || 'SkillSwap User'}</Text>
           {profile.is_verified && (

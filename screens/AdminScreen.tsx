@@ -1,17 +1,17 @@
+import { Ionicons } from '@expo/vector-icons';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  TextInput,
-  View,
+    ActivityIndicator,
+    Alert,
+    Pressable,
+    ScrollView,
+    StyleSheet,
+    Switch,
+    Text,
+    TextInput,
+    View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -34,6 +34,20 @@ const TAB_LIST: { id: AdminTab; label: string; icon: string }[] = [
 
 type SkillRow = { id: string; name: string; category: string; status: string; created_at: string };
 type PremiumRequestRow = { id: string; user_id: string; status: string; created_at: string; profiles?: { full_name: string | null } | { full_name: string | null }[] };
+type UserPlan = 'free' | 'requested' | 'premium';
+type UserRole = 'user' | 'admin';
+type UserStatus = 'active' | 'banned';
+type ProfileRow = {
+  id: string;
+  full_name: string | null;
+  role: UserRole;
+  status: UserStatus;
+  plan: UserPlan;
+  is_verified: boolean;
+  created_at: string | null;
+  premium_started_at?: string | null;
+  premium_expires_at?: string | null;
+};
 type FeatureFlagRow = {
   id: string;
   feature_key: string;
@@ -78,7 +92,7 @@ export function AdminScreen() {
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [users, setUsers] = useState<any[]>([]);
+  const [users, setUsers] = useState<ProfileRow[]>([]);
   const [posts, setPosts] = useState<CommunityPostRecord[]>([]);
   const [userSearch, setUserSearch] = useState('');
   const [postsSearch, setPostsSearch] = useState('');
@@ -124,7 +138,7 @@ export function AdminScreen() {
       }
 
       const [usersRes, skillsRes, flagsRes, premiumRes, aiSettingsRes, aiEventsRes] = await Promise.all([
-        supabase.from('profiles').select('id, full_name, role, status, plan, is_verified, created_at').order('created_at', { ascending: false }),
+        supabase.from('profiles').select('id, full_name, role, status, plan, is_verified, created_at, premium_started_at, premium_expires_at').order('created_at', { ascending: false }),
         supabase.from('skills').select('id, name, category, status, created_at').order('created_at', { ascending: false }),
         supabase.from('platform_feature_flags').select('*').order('category', { ascending: true }),
         supabase.from('premium_requests').select('id, user_id, status, created_at, profiles:profiles!premium_requests_user_id_fkey(full_name)').order('created_at', { ascending: false }),
@@ -132,7 +146,7 @@ export function AdminScreen() {
         supabase.from('ai_search_events').select('*').order('created_at', { ascending: false }).limit(30),
       ]);
 
-      setUsers(usersRes.data ?? []);
+      setUsers((usersRes.data ?? []) as ProfileRow[]);
       setAllSkills(skillsRes.data ?? []);
       setPendingSkills((skillsRes.data ?? []).filter((s: SkillRow) => s.status === 'pending'));
       setFeatureFlags((flagsRes.data ?? []) as FeatureFlagRow[]);
@@ -161,9 +175,26 @@ export function AdminScreen() {
       posts: posts.length,
       pendingSkills: pendingSkills.length,
       premiumPending: premiumRequests.filter((r) => r.status === 'pending').length,
+      premiumUsers: users.filter((u) => u.plan === 'premium').length,
+      requestedPremiumUsers: users.filter((u) => u.plan === 'requested').length,
+      premiumFeatures: featureFlags.filter((feature) => feature.required_plan === 'premium').length,
     }),
-    [users, posts, pendingSkills, premiumRequests]
+    [users, posts, pendingSkills, premiumRequests, featureFlags]
   );
+
+  const premiumManagedUsers = useMemo(() => {
+    return users
+      .filter((user) => user.plan === 'requested' || user.plan === 'premium')
+      .sort((a, b) => {
+        if (a.plan === 'requested' && b.plan !== 'requested') return -1;
+        if (a.plan !== 'requested' && b.plan === 'requested') return 1;
+
+        return (
+          new Date(b.premium_expires_at ?? b.created_at ?? 0).getTime() -
+          new Date(a.premium_expires_at ?? a.created_at ?? 0).getTime()
+        );
+      });
+  }, [users]);
 
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
@@ -194,6 +225,63 @@ export function AdminScreen() {
     const { error: err } = await supabase.from('profiles').update({ status: next }).eq('id', user.id);
     if (err) Alert.alert('Error', err.message);
     else loadAdminData();
+  };
+
+  const updateUserRole = async (userId: string, role: UserRole) => {
+    try {
+      const { error: err } = await supabase.from('profiles').update({ role }).eq('id', userId);
+      if (err) throw err;
+
+      loadAdminData();
+    } catch (err: any) {
+      Alert.alert('Error', err?.message || 'Could not update user role.');
+    }
+  };
+
+  const deleteUser = async (userId: string, name: string) => {
+    Alert.alert('Delete user', `Permanently delete "${name}"?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            const { error: rpcError } = await supabase.rpc('admin_delete_profile', {
+              p_user_id: userId,
+            });
+
+            if (rpcError) {
+              const { error: deleteError } = await supabase.from('profiles').delete().eq('id', userId);
+              if (deleteError) throw deleteError;
+            }
+
+            loadAdminData();
+          } catch (err: any) {
+            Alert.alert('Error', err?.message || 'Could not delete user.');
+          }
+        },
+      },
+    ]);
+  };
+
+  const updatePremiumUser = async (userId: string, plan: UserPlan) => {
+    try {
+      const nowIso = new Date().toISOString();
+      const expiresAt = new Date();
+      expiresAt.setMonth(expiresAt.getMonth() + 1);
+
+      const payload =
+        plan === 'premium'
+          ? { plan, updated_at: nowIso, premium_started_at: nowIso, premium_expires_at: expiresAt.toISOString() }
+          : { plan, updated_at: nowIso, premium_started_at: null, premium_expires_at: null };
+
+      const { error: err } = await supabase.from('profiles').update(payload).eq('id', userId);
+      if (err) throw err;
+
+      loadAdminData();
+    } catch (err: any) {
+      Alert.alert('Error', err?.message || 'Could not update premium status.');
+    }
   };
 
   const deletePost = async (postId: string) => {
@@ -396,12 +484,35 @@ export function AdminScreen() {
                   </View>
                   {user.is_verified && <Ionicons name="shield-checkmark" size={18} color={Brand.indigo600} />}
                 </View>
+                <View style={styles.roleActions}>
+                  <Button
+                    title="User"
+                    variant={user.role === 'user' ? 'primary' : 'outline'}
+                    size="sm"
+                    onPress={() => updateUserRole(user.id, 'user')}
+                    style={{ flex: 1 }}
+                  />
+                  <Button
+                    title="Admin"
+                    variant={user.role === 'admin' ? 'primary' : 'outline'}
+                    size="sm"
+                    onPress={() => updateUserRole(user.id, 'admin')}
+                    style={{ flex: 1 }}
+                  />
+                </View>
                 <Button
                   title={user.status === 'banned' ? 'Unban' : 'Ban'}
                   variant="outline"
                   size="sm"
                   onPress={() => toggleUserStatus(user)}
                   style={{ marginTop: 8, alignSelf: 'flex-start' }}
+                />
+                <Button
+                  title="Delete"
+                  variant="outline"
+                  size="sm"
+                  onPress={() => deleteUser(user.id, user.full_name || 'Unnamed')}
+                  style={{ marginTop: 8, alignSelf: 'flex-start', backgroundColor: Brand.rose50, borderColor: Brand.rose200 }}
                 />
               </Card>
             ))}
@@ -570,53 +681,76 @@ export function AdminScreen() {
         {/* Premium Requests Tab */}
         {activeTab === 'premium' && (
           <>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
-              {(['pending', 'approved', 'rejected', 'all'] as const).map((f) => (
-                <Pressable key={f} onPress={() => setPremiumFilter(f)} style={[styles.filterChip, premiumFilter === f && styles.filterChipActive]}>
-                  <Text style={[styles.filterText, premiumFilter === f && styles.filterTextActive]}>{f}</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-            {filteredPremium.length === 0 ? (
-              <Card style={{ alignItems: 'center', padding: 32 }}>
-                <Ionicons name="diamond-outline" size={32} color={Brand.slate400} />
-                <Text style={{ color: Brand.slate500, marginTop: 8, fontWeight: '600' }}>No {premiumFilter} requests</Text>
+            <View style={styles.premiumGrid}>
+              <Card style={styles.premiumMetricCard}>
+                <Ionicons name="diamond" size={22} color={Brand.violet600} />
+                <Text style={styles.premiumMetricValue}>{stats.premiumUsers}</Text>
+                <Text style={styles.premiumMetricLabel}>Premium Users</Text>
               </Card>
-            ) : (
-              filteredPremium.map((req) => (
-                <Card key={req.id} style={styles.rowCard}>
-                  <View style={styles.rowHeader}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.rowTitle}>{Array.isArray(req.profiles) ? req.profiles[0]?.full_name : req.profiles?.full_name || 'Unknown User'}</Text>
-                      <Text style={styles.rowSub}>
-                        Status: {req.status} · {new Date(req.created_at).toLocaleDateString()}
-                      </Text>
-                    </View>
-                    <View style={[
-                      styles.statusDot,
-                      req.status === 'approved' ? styles.dotActive : req.status === 'pending' ? styles.dotPending : styles.dotRejected,
-                    ]} />
+              <Card style={styles.premiumMetricCard}>
+                <Ionicons name="time-outline" size={22} color={Brand.amber600} />
+                <Text style={styles.premiumMetricValue}>{stats.requestedPremiumUsers}</Text>
+                <Text style={styles.premiumMetricLabel}>Pending Requests</Text>
+              </Card>
+              <Card style={styles.premiumMetricCard}>
+                <Ionicons name="sparkles" size={22} color={Brand.indigo600} />
+                <Text style={styles.premiumMetricValue}>{stats.premiumFeatures}</Text>
+                <Text style={styles.premiumMetricLabel}>Premium Features</Text>
+              </Card>
+              <Card style={styles.premiumMetricCard}>
+                <Ionicons name="people" size={22} color={Brand.emerald600} />
+                <Text style={styles.premiumMetricValue}>{stats.users - stats.premiumUsers}</Text>
+                <Text style={styles.premiumMetricLabel}>Free Users</Text>
+              </Card>
+            </View>
+
+            <Card style={styles.premiumPanel}>
+              <View style={styles.premiumPanelHeader}>
+                <View>
+                  <Text style={styles.flagsTitle}>Premium Control</Text>
+                  <Text style={styles.flagsDesc}>Manage Premium users and premium-only access like the web dashboard.</Text>
+                </View>
+              </View>
+
+              <View style={styles.premiumList}>
+                {premiumManagedUsers.length === 0 ? (
+                  <View style={styles.emptyState}>
+                    <Ionicons name="diamond-outline" size={32} color={Brand.slate400} />
+                    <Text style={styles.emptyStateTitle}>No Premium users or pending requests yet.</Text>
                   </View>
-                  {req.status === 'pending' && (
-                    <View style={styles.premiumActions}>
-                      <Button
-                        title="Approve"
-                        size="sm"
-                        onPress={() => handlePremiumAction(req.id, req.user_id, 'approved')}
-                        style={{ flex: 1, backgroundColor: Brand.emerald600 }}
-                      />
-                      <Button
-                        title="Reject"
-                        size="sm"
-                        variant="outline"
-                        onPress={() => handlePremiumAction(req.id, req.user_id, 'rejected')}
-                        style={{ flex: 1 }}
-                      />
+                ) : (
+                  premiumManagedUsers.map((user) => (
+                    <View key={user.id} style={styles.premiumRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.rowTitle}>{user.full_name || 'Unnamed user'}</Text>
+                        <Text style={styles.rowSub}>
+                          {user.plan === 'requested'
+                            ? 'Waiting for admin approval'
+                            : user.premium_expires_at
+                              ? `Ends ${new Date(user.premium_expires_at).toLocaleDateString()}`
+                              : 'No expiry date set'}
+                        </Text>
+                        <Text style={[styles.rowSub, { marginTop: 2 }]}>Started: {user.premium_started_at ? new Date(user.premium_started_at).toLocaleDateString() : '—'}</Text>
+                      </View>
+                      <View style={[styles.statusDot, user.plan === 'premium' ? styles.dotActive : styles.dotPending]} />
+                      <View style={styles.premiumActionsColumn}>
+                        <Card style={styles.premiumPlanPill}>
+                          <Text style={styles.premiumPlanText}>{user.plan}</Text>
+                        </Card>
+                        <View style={styles.premiumActions}>
+                          {user.plan === 'requested' && (
+                            <Button title="Approve" size="sm" onPress={() => updatePremiumUser(user.id, 'premium')} style={{ flex: 1, backgroundColor: Brand.emerald600 }} />
+                          )}
+                          {user.plan === 'premium' && (
+                            <Button title="Set Free" size="sm" variant="outline" onPress={() => updatePremiumUser(user.id, 'free')} style={{ flex: 1 }} />
+                          )}
+                        </View>
+                      </View>
                     </View>
-                  )}
-                </Card>
-              ))
-            )}
+                  ))
+                )}
+              </View>
+            </Card>
           </>
         )}
       </ScrollView>
@@ -657,6 +791,7 @@ const styles = StyleSheet.create({
   dotPending: { backgroundColor: Brand.amber600 },
   dotRejected: { backgroundColor: Brand.rose600 },
   skillActions: { flexDirection: 'row', gap: 8, marginTop: 10, alignItems: 'center' },
+  roleActions: { flexDirection: 'row', gap: 8, marginTop: 10 },
   deleteBtn: { padding: 8, borderRadius: 8, backgroundColor: Brand.rose50 },
   flagsTitle: { fontSize: 18, fontWeight: '900', marginBottom: 4 },
   flagsDesc: { fontSize: 13, color: Brand.slate500, marginBottom: 16 },
@@ -664,6 +799,19 @@ const styles = StyleSheet.create({
   flagRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: Brand.slate100 },
   flagLabel: { fontWeight: '600', color: Brand.slate700, textTransform: 'capitalize' },
   premiumActions: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  premiumGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 12 },
+  premiumMetricCard: { flexBasis: '47%', alignItems: 'center', gap: 8, paddingVertical: 18 },
+  premiumMetricValue: { fontSize: 28, fontWeight: '900', color: Brand.indigo600 },
+  premiumMetricLabel: { fontSize: 12, fontWeight: '800', color: Brand.slate500, textTransform: 'uppercase', textAlign: 'center' },
+  premiumPanel: { marginTop: 4, padding: 16 },
+  premiumPanelHeader: { marginBottom: 8 },
+  premiumList: { gap: 12, marginTop: 8 },
+  premiumRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: Brand.slate100 },
+  premiumActionsColumn: { minWidth: 140, alignItems: 'stretch', gap: 8 },
+  premiumPlanPill: { alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: Brand.slate100 },
+  premiumPlanText: { fontSize: 11, fontWeight: '900', color: Brand.slate700, textTransform: 'capitalize' },
+  emptyState: { alignItems: 'center', justifyContent: 'center', paddingVertical: 28, gap: 8 },
+  emptyStateTitle: { color: Brand.slate500, marginTop: 4, fontWeight: '600', textAlign: 'center' },
   aiInput: { width: 72, borderWidth: 1, borderColor: Brand.slate200, borderRadius: 10, padding: 8, textAlign: 'center', fontWeight: '800' },
   aiEventRow: { paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: Brand.slate100 },
 });

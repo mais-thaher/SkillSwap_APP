@@ -1,31 +1,31 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
+    ActivityIndicator,
+    Alert,
+    RefreshControl,
+    ScrollView,
+    StyleSheet,
+    Text,
+    View
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Brand } from '@/constants/brand';
-import { formatPostTime, getInitials, getPostTypeLabel, getPostTypeStyle } from '@/lib/postUtils';
+import { BRAND_ASSETS } from '@/constants/brandAssets';
+import { formatPostTime, getPostTypeLabel, getPostTypeStyle } from '@/lib/postUtils';
 import {
-  deleteCommunityPost,
-  getCurrentUserId,
-  loadBookmarkedPosts,
-  loadLikedPosts,
-  loadMyPosts,
-  toggleCommunityPostBookmark,
-  toggleCommunityPostLike,
-  type CommunityPostRecord,
+    deleteCommunityPost,
+    getCurrentUserId,
+    loadBookmarkedPosts,
+    loadLikedPosts,
+    loadMyPosts,
+    toggleCommunityPostBookmark,
+    toggleCommunityPostLike,
+    type CommunityPostRecord,
 } from '@/services/api/communityPosts';
 
 type Mode = 'create' | 'liked' | 'saved';
@@ -137,7 +137,9 @@ export function CommunityPostsScreen({ mode }: { mode: Mode }) {
             <Card key={post.id} style={styles.postCard}>
               <View style={styles.postHeader}>
                 <View style={styles.avatarFb}>
-                  <Text style={styles.avatarText}>{getInitials(displayName)}</Text>
+                  <View style={styles.avatarLogoWrap}>
+                    <Image source={BRAND_ASSETS.iconSquare} style={styles.avatarLogo} contentFit="cover" />
+                  </View>
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.postName}>{displayName}</Text>
@@ -199,8 +201,9 @@ const styles = StyleSheet.create({
   emptyTitle: { fontWeight: '800', marginTop: 12, fontSize: 18 },
   postCard: { marginBottom: 12 },
   postHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 },
-  avatarFb: { width: 48, height: 48, borderRadius: 14, backgroundColor: Brand.slate900, alignItems: 'center', justifyContent: 'center' },
-  avatarText: { color: '#fff', fontWeight: '800' },
+  avatarFb: { width: 48, height: 48, borderRadius: 14, backgroundColor: Brand.white, borderWidth: 1, borderColor: Brand.slate200, alignItems: 'center', justifyContent: 'center' },
+  avatarLogoWrap: { width: 36, height: 36, borderRadius: 10, overflow: 'hidden' },
+  avatarLogo: { width: '100%', height: '100%' },
   postName: { fontWeight: '800' },
   postTime: { fontSize: 12, color: Brand.slate500 },
   typePill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
