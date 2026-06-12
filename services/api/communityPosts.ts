@@ -98,7 +98,9 @@ export const loadLikedPosts = async (userId: string) => {
     };
   }
 
-  const likedPostIds = Array.from(new Set((likesData ?? []).map((row: CommunityPostLikeRecord) => row.post_id)));
+  const likedPostIds: string[] = Array.from(
+    new Set(((likesData ?? []) as CommunityPostLikeRecord[]).map((row) => row.post_id))
+  );
 
   if (likedPostIds.length === 0) {
     return {

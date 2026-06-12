@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -74,7 +75,7 @@ export function CommunityPostsScreen({ mode }: { mode: Mode }) {
         setErrorMessage('Could not load posts right now.');
         return;
       }
-      setPosts(result.data);
+      setPosts(Array.isArray(result.data) ? result.data : []);
       setErrorMessage('');
     } catch {
       setErrorMessage('Could not load the page right now.');
@@ -125,7 +126,7 @@ export function CommunityPostsScreen({ mode }: { mode: Mode }) {
         </Card>
       ) : posts.length === 0 ? (
         <Card style={styles.empty}>
-          <Ionicons name="document-text-outline" size={40} color={Brand.slate300} />
+          <Ionicons name="document-text-outline" size={40} color={Brand.slate400} />
           <Text style={styles.emptyTitle}>No posts found</Text>
           <Button title="Start sharing now" variant="outline" onPress={() => router.push('/(tabs)/dashboard')} style={{ marginTop: 12 }} />
         </Card>
